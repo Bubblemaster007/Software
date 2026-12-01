@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import {guidance} from "./guidance";
+import StudyScenarioSelector from './StudyScenarioSelector.vue';
 import {useParameterTransaction} from './useParameterTransaction';
 import ParameterDialog from './ParameterDialog.vue';
 const settingsOpen=ref(false);const settingsTab=ref('恢复分区');
 defineExpose({openSettings:()=>settingsOpen.value=true});
 import {ref,computed,watch,onBeforeUnmount} from 'vue';import {apiError} from './apiError';
+const selectedTemplate=ref<any>(null);
 const props=defineProps<{projectId:string;section:string}>();
 const project=ref<any>(null),engineering=ref<any>(null),network=ref<any>(null),jobs=ref<any[]>([]),job=ref<any>(null);
 const error=ref(''),busy=ref(false),name=ref('黑启动恢复操作规划'),mode=ref('parallel');
@@ -31,13 +34,13 @@ async function poll(id:string,g:number){if(g!==generation)return;try{const d=awa
 async function submit(){commitSettings(false);const g=generation;busy.value=true;error.value='';try{if(!project.value||!engineering.value?.revision)throw Error('请先保存工程与设备台账');const extra=JSON.parse(advanced.value);if(!extra||Array.isArray(extra)||typeof extra!=='object')throw Error('高级参数须为JSON对象');const {base:baseExtra={},...settings}=extra;
  const base={...baseExtra,project_id:props.projectId,project_revision:project.value.revision,engineering_revision:engineering.value.revision,steps:steps.value,step_hours:minutes.value/60,grid_available_kw:[0],time_limit_seconds:baseExtra.time_limit_seconds||30};
  const parameters={...settings,base,name:name.value,mode:mode.value,initial_closed_lines:closed.value,manual_resource_ids:manualSources.value,manual_switch_ids:manualSwitches.value,manual_load_ids:manualLoads.value,manual_crews:crews.value,manual_operation_minutes:operationMinutes.value,maximum_evaluations:evaluations.value,wall_time_seconds:wall.value};
- const d=await api('/api/study-jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({module:'restoration',parameters})});if(g!==generation)return;job.value=d;jobs.value=[d,...jobs.value];timer=setTimeout(()=>poll(d.id,g),200)}catch(e){if(g===generation)error.value=String(e)}finally{if(g===generation)busy.value=false}}
+ const d=await api('/api/study-jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({module:'restoration',parameters,extreme_reference:selectedTemplate.value})});if(g!==generation)return;job.value=d;jobs.value=[d,...jobs.value];timer=setTimeout(()=>poll(d.id,g),200)}catch(e){if(g===generation)error.value=String(e)}finally{if(g===generation)busy.value=false}}
 async function action(type:string){const g=generation,id=job.value?.id;if(!id)return;try{const d=await api('/api/study-jobs/'+id+'/'+type,{method:'POST'});if(g===generation){job.value=d;clearTimeout(timer);timer=setTimeout(()=>poll(d.id,g),200)}}catch(e){if(g===generation)error.value=String(e)}}
 watch(()=>props.projectId,refresh,{immediate:true});onBeforeUnmount(()=>{++generation;clearTimeout(timer)});
 const fmt=(n:any,d=3)=>typeof n==='number'?n.toFixed(d):'—';
 const commitSettings=useParameterTransaction(settingsOpen,{name,mode,minutes,steps,crews,operationMinutes,evaluations,wall,closed,manualSources,manualLoads,manualSwitches,advanced});
 </script>
-<template>
+<template><StudyScenarioSelector v-model="selectedTemplate" :project-id="projectId"/>
 <article><h3>恢复规划参数</h3><p>参数集中编辑，任务和结果沿用冻结输入。编辑后在弹窗内明确提交。</p><button class="settings-trigger" @click="settingsOpen=true">恢复规划参数</button></article><ParameterDialog transactional @apply="commitSettings()" v-model:open="settingsOpen" title="恢复规划参数" :tabs="['恢复分区','启动资源','一二次约束']" v-model:active="settingsTab"><article><h3>黑启动路径优化 · {{section}}</h3><p>从全停电状态，按负荷重要度、电气路径和可用资源规划启动、合闸、负荷投入。保留的每个操作前缀都经过全时域逐设备MILP复算；本页输出工程研究预案，动态稳定和保护未校核，不产生安全执行许可。</p><p v-if="error" class="error">{{error}}</p>
 <div class="actions"><button @click="refresh" :disabled="busy">重新读取输入与任务</button><span>工程版本 {{project?.revision||'—'}} / 台账版本 {{engineering?.revision||0}}</span></div>
 <template v-if="settingsTab==='恢复分区'"><div class="fields"><label>任务名称<input v-model="name"></label><label>恢复方式<select v-model="mode"><option value="parallel">独立分区并行</option><option value="serial">全部串行</option></select></label><label>时间步 / min<select v-model.number="minutes"><option :value="1">1</option><option :value="5">5</option><option :value="15">15</option><option :value="30">30</option><option :value="60">60</option></select></label><label>计算步数<input type="number" v-model.number="steps" min="1" max="672"></label><label>人工队伍数量<input type="number" v-model.number="crews" min="1" max="16"></label><label>资源/负荷人工操作时间 min<input type="number" v-model.number="operationMinutes" min=".01"></label><label>调度评估次数上限<input type="number" v-model.number="evaluations" min="1" max="1000"></label><label>总时限 s<input type="number" v-model.number="wall" min="1" max="3600"></label></div>
@@ -57,7 +60,7 @@ const commitSettings=useParameterTransaction(settingsOpen,{name,mode,minutes,ste
 <h4>恢复回放</h4><label>查看时刻<select v-model.number="time"><option v-for="(r,i) in result.dispatch.rows" :value="i">{{i}} · {{r.timestamp}}</option></select></label><p v-if="snapshot">负荷 {{fmt(snapshot.load_kw)}} kW / 供电 {{fmt(snapshot.served_kw)}} kW / 未供 {{fmt(snapshot.total_unsupplied_kw)}} kW。示意布局，非地理坐标；灰色为未带电，虚线为未闭合。</p>
 <div v-if="snapshot&&frozenNetwork" class="topology"><svg :viewBox="box" role="img" aria-label="黑启动恢复时刻拓扑"><g v-for="l in frozenNetwork.lines" :key="l.line"><line :x1="positions[l.from_node]?.x" :y1="positions[l.from_node]?.y" :x2="positions[l.to_node]?.x" :y2="positions[l.to_node]?.y" :stroke="lineLive(l.line)?'#087b7b':'#a7b5b8'" :stroke-dasharray="lineLive(l.line)?undefined:'6 5'" stroke-width="3"/><text :x="(positions[l.from_node].x+positions[l.to_node].x)/2" :y="(positions[l.from_node].y+positions[l.to_node].y)/2-8" text-anchor="middle" font-size="12">线路{{l.line}}</text></g><g v-for="n in frozenNetwork.nodes" :key="n.node"><circle :cx="positions[n.node].x" :cy="positions[n.node].y" r="17" :fill="nodeLive(n.node)?'#087b7b':'#d8dfe0'"/><text :x="positions[n.node].x" :y="positions[n.node].y+4" text-anchor="middle" :fill="nodeLive(n.node)?'white':'#40585b'" font-size="12">{{n.node}}</text></g></svg></div>
 <div class="scroll"><table><tr><th>负荷</th><th>类别</th><th>持续全量供电起点 min</th><th>恢复至时域末</th></tr><tr v-for="l in result.load_recovery"><td>{{l.load_id}}</td><td>{{l.class}}</td><td>{{fmt(l.first_sustained_full_supply_minutes,1)}}</td><td>{{l.restored_to_horizon?'是':'否'}}</td></tr></table></div>
-<details><summary>失败候选与模型边界</summary><p v-for="s in result.scope">{{s}}</p><pre>{{JSON.stringify(result.rejected_candidates,null,2)}}</pre></details>
+<details><summary>失败候选与模型边界</summary><p v-for="s in result.scope">{{guidance(s)}}</p><pre>{{JSON.stringify(result.rejected_candidates,null,2)}}</pre></details>
 </template></article>
 <article><h3>本工程恢复规划档案</h3><p v-if="!jobs.length">尚无恢复任务。</p><button class="record" v-for="j in jobs" :key="j.id" @click="inspect(j.id)">{{j.name}} · {{names[j.status]||j.status}} · {{new Date(j.created*1000).toLocaleString()}}</button></article>
 </template>

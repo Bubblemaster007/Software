@@ -79,8 +79,8 @@ class RestorationInput(StrictModel):
                 raise ValueError('初始线路、操作授权和备用供电编号不得重复')
         if set(self.manual_resource_ids) & self.resource_terminals.keys() or set(self.manual_load_ids) & self.load_terminals.keys():
             raise ValueError('同一资源/负荷不能同时指定手动和遥控，需明确本次操作方式')
-        if any(not 0 <= s < self.base.steps for s in [*self.line_ready_step.values(), *self.equipment_ready_step.values()]):
-            raise ValueError('可用/修复步须在计算时域内')
+        if any(not 0 <= s <= self.base.steps for s in [*self.line_ready_step.values(), *self.equipment_ready_step.values()]):
+            raise ValueError('可用/修复步须在0至结束边界内；等于结束边界表示本时域不恢复')
         for evidence in self.synchronization:
             if not 0 <= evidence.valid_from_step <= evidence.valid_to_step < self.base.steps:
                 raise ValueError('同步证据有效窗口不在计算时域内')

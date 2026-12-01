@@ -34,6 +34,22 @@ from backend.input_datasets import router as input_datasets_router
 app.include_router(input_datasets_router)
 from backend.source_import import router as source_import_router
 app.include_router(source_import_router)
+from backend.operating_scenarios import router as operating_scenarios_router
+app.include_router(operating_scenarios_router)
+from backend.annual_scenarios import router as annual_scenarios_router
+app.include_router(annual_scenarios_router)
+from backend.automatic_annual import router as automatic_annual_router
+app.include_router(automatic_annual_router)
+from backend.staged_backgrounds import router as staged_backgrounds_router
+app.include_router(staged_backgrounds_router)
+from backend.automatic_disaster import router as automatic_disaster_router
+app.include_router(automatic_disaster_router)
+from backend.automatic_portfolio import router as automatic_portfolio_router
+app.include_router(automatic_portfolio_router)
+from backend.annual_results import router as annual_results_router
+app.include_router(annual_results_router)
+from backend.annual_strategy import router as annual_strategy_router
+app.include_router(annual_strategy_router)
 from backend.workflow_progress import router as workflow_progress_router
 app.include_router(workflow_progress_router)
 from backend.engineering import router as engineering_router
@@ -100,12 +116,13 @@ class Request(BaseModel):
  project_revision:int|None=None
  engineering_revision:int|None=Field(None,ge=0)
  scenario_id:str|None=None
+ operating_scenario_id:str|None=None
  production_sequence_id:str|None=None
  operating_condition:Literal['normal','extreme']|None=None
  network:Network|None=None
  source_import:dict|None=None
  network_parameters:NetworkParameters=Field(default_factory=NetworkParameters)
- stages:list[Stage]=Field(default_factory=list,max_length=20)
+ stages:list[Stage]=Field(default_factory=list,max_length=36)
  model:Literal["aggregate","case33"]="aggregate"
  failed_lines:list[int]=Field(default_factory=list,max_length=200)
  branch_limit_kw:float=Field(5000,gt=0,le=100000)
@@ -126,6 +143,17 @@ def demo():
 @app.post('/api/balance')
 def balance(req:Request):
  try:
+  operating=None
+  if req.operating_scenario_id:
+   from backend.operating_scenarios import record,window
+   operating=record(req.operating_scenario_id)
+   if operating['project_id']!=req.project_id:raise ValueError('运行场景必须属于当前工程')
+   if req.production_sequence_id:raise ValueError('36小时独立场景不能绑定年度嵌入序列')
+   checked=window(req.csv)
+   if checked['csv']!=operating['csv'] or checked['sample_count']!=36:raise ValueError('计算输入与冻结的36小时场景不一致')
+   if req.operating_condition!=operating['scenario_type']:raise ValueError('计算工况与运行场景不一致')
+   if (req.network.model_dump() if req.network else None)!=operating['network']:raise ValueError('网架已变化，请重新确认运行场景')
+   if req.failed_lines!=operating['failed_lines'] or [s.model_dump() for s in req.stages]!=operating['stages'] or req.scenario_id!=operating['random_scenario_id']:raise ValueError('故障或阶段已变化，请重新确认运行场景')
   if req.source_import and any(x in str(req.source_import.get('file','')) for x in ('6.22','6．22','6月22')):raise ValueError('6.22典型日已退出计算输入，请重新选择历史风光荷数据')
   df=pd.read_csv(io.StringIO(req.csv));required=['timestamp','load_kw','wind_kw','pv_kw']
   if list(df.columns)!=required:raise ValueError('首版CSV列必须依次为 timestamp,load_kw,wind_kw,pv_kw')
@@ -150,7 +178,7 @@ def balance(req:Request):
    if production['project_id']!=req.project_id:raise ValueError('生产序列必须属于当前工程')
    if production['csv']!=req.csv:raise ValueError('源荷已修改，与引用生产序列不一致，请解除序列引用后计算')
    df['is_extreme_condition']=[int(row['is_extreme_condition']) for row in production['rows']]
-  else:df['is_extreme_condition']=0
+  else:df['is_extreme_condition']=int(bool(operating and operating['scenario_type']=='extreme'))
   effective_scenario_id=req.scenario_id
   if production and production.get('embedded_scenario_id'):
    if effective_scenario_id and effective_scenario_id!=production['embedded_scenario_id']:raise ValueError('耦合生产序列必须使用其绑定故障场景，请先解除序列引用再更换场景')
@@ -216,6 +244,9 @@ def balance(req:Request):
   phase_summary,_=compute_phase_metrics(phase_input,1,1e-9,'用户输入单轨迹；比例为缺供时段占比')
   result={'project_id':req.project_id,'project_revision':req.project_revision,'scenario_id':effective_scenario_id,'stages':[stage.model_dump() for stage in stages],'phase_metrics':json.loads(phase_summary.to_json(orient='records',force_ascii=False)),'id':uuid.uuid4().hex,'created':datetime.now().isoformat(timespec='seconds'),'parameters':params,'metrics':metrics,'rows':json.loads(hourly.to_json(orient='records',date_format='iso')),'strategies':json.loads(trigger_strategies(metrics).to_json(orient='records',force_ascii=False)),'input_csv':req.csv,'model':req.model,'failed_lines':req.failed_lines,'branch_limit_kw':req.branch_limit_kw,'algorithm':'topic2.'+req.model+'.v1','scope':('辐射网络节点线性调度与交流潮流复核；仅校核与根节点连通区域，不含孤岛动态稳定' if req.model=='case33' else '汇总逐小时调度；不含节点潮流与稳定校核')}
   result['operating_condition']=req.operating_condition
+  result['operating_scenario_id']=req.operating_scenario_id
+  result['operating_scenario_snapshot']=operating
+  if operating:result['time_axis']={k:operating[k] for k in ('start_time','end_boundary','duration_hours','time_step_minutes','sample_count')}
   result['scenario_snapshot']=scenario if effective_scenario_id else None
   if network_details:result['network_details']=network_details
   if engineering_ref is not None:
@@ -244,7 +275,7 @@ def run_archive_page(project_id,limit,offset,kind='all',operating_condition=None
  if operating_condition in ('normal','extreme'):conditions.append("json_extract(payload,'$.operating_condition')=?");arguments.append(operating_condition)
  elif operating_condition=='unknown':conditions.append("json_extract(payload,'$.operating_condition') IS NULL")
  where=(' WHERE '+' AND '.join(conditions)) if conditions else ''
- keys=['id','created','project_id','project_revision','model','scenario_id','baseline_run_id','random_batch_id','plan_id','algorithm','operating_condition']
+ keys=['id','created','project_id','project_revision','model','scenario_id','baseline_run_id','random_batch_id','plan_id','algorithm','operating_condition','operating_scenario_id']
  columns=','.join("json_extract(payload,'$."+key+"')" for key in keys)
  with closing(db()) as c:
   total=c.execute('SELECT COUNT(*) FROM runs'+where,arguments).fetchone()[0]
@@ -261,6 +292,14 @@ def get_run(run_id:str):
  with closing(db()) as c,c:r=c.execute('SELECT payload FROM runs WHERE id=?',(run_id,)).fetchone()
  if not r:raise HTTPException(404,'结果不存在')
  return json.loads(r[0])
+
+def derived_operating_scenario(source,csv=None,random_scenario_id=None):
+ frozen=source.get('operating_scenario_snapshot')
+ if not frozen:return None
+ if csv is None and random_scenario_id is None:return frozen['id']
+ from backend.operating_scenarios import create,ScenarioInput
+ value=create(ScenarioInput(project_id=source['project_id'],name=frozen['name']+' · 派生',scenario_type=frozen['scenario_type'],csv=csv or source['input_csv'],source=frozen.get('source',{}),network=source.get('network'),fault_mode=('random' if random_scenario_id else frozen['fault_mode']),failed_lines=source.get('failed_lines',[]),stages=source.get('stages',[]),random_scenario_id=random_scenario_id or source.get('scenario_id'),generation={'parent_operating_scenario_id':frozen['id'],'baseline_run_id':source['id']}))
+ return value['id']
 @app.get('/api/runs/{run_id}/csv')
 def export(run_id:str):
  r=get_run(run_id);return Response(pd.DataFrame(r['rows']).to_csv(index=False).encode('utf-8-sig'),media_type='text/csv',headers={'Content-Disposition':f'attachment; filename=balance-{run_id}.csv'})
@@ -282,6 +321,7 @@ def report(run_id:str):
   html+='<h2>策略调整参数</h2><pre>'+escape(json.dumps(r['strategy_adjustments'],ensure_ascii=False,indent=2))+'</pre>'
  html+='<h2>网络接入与电压约束</h2>'+table([r.get('network_parameters',{'wind_node':18,'pv_node':30})]) if r.get('model')=='case33' else ''
  if r.get('source_import'):html+='<h2>风光荷输入来源与转换</h2>'+table([r['source_import']])
+ if r.get('time_axis'):html+='<h2>独立36小时运行区间</h2>'+table([r['time_axis']])+'<p>结束边界不含；最后一个样本位于结束边界前1小时。运行场景：'+escape(str(r.get('operating_scenario_id')))+'</p>'
  if r.get('network'):
   html+='<h2>计算网络快照</h2>'+table([{k:v for k,v in r['network'].items() if k not in ('nodes','lines')}])+table(r['network']['nodes'])+table(r['network']['lines'])
  html+='<h2>阶段与故障设置</h2>'+table(r.get('stages',[]))
@@ -428,7 +468,7 @@ def verify_plan(plan_id:str):
   raise HTTPException(422,'该建议包含移动资源，尚缺接入时序与位置，不能自动复核')
  params=dict(source['parameters'])
  for key in ['storage_power_kw','storage_energy_kwh','emergency_gen_kw']:params[key]+=plan['recommended_plan'][key]
- req=Request(csv=source['input_csv'],parameters=Parameters(**params),model=source.get('model','aggregate'),operating_condition=source.get('operating_condition'),engineering_revision=source.get('engineering',{}).get('revision'),network=source.get('network'),source_import=source.get('source_import'),network_parameters=source.get('network_parameters',{}),stages=source.get('stages',[]),failed_lines=source.get('failed_lines',[]),branch_limit_kw=source.get('branch_limit_kw',5000),scenario_id=source.get('scenario_id'),production_sequence_id=source.get('production_sequence_id'),project_id=source.get('project_id'),project_revision=(project_record(source['project_id'])['revision'] if source.get('project_id') else None))
+ req=Request(operating_scenario_id=derived_operating_scenario(source),csv=source['input_csv'],parameters=Parameters(**params),model=source.get('model','aggregate'),operating_condition=source.get('operating_condition'),engineering_revision=source.get('engineering',{}).get('revision'),network=source.get('network'),source_import=source.get('source_import'),network_parameters=source.get('network_parameters',{}),stages=source.get('stages',[]),failed_lines=source.get('failed_lines',[]),branch_limit_kw=source.get('branch_limit_kw',5000),scenario_id=source.get('scenario_id'),production_sequence_id=source.get('production_sequence_id'),project_id=source.get('project_id'),project_revision=(project_record(source['project_id'])['revision'] if source.get('project_id') else None))
  checked=balance(req)
  checked['verification_of_plan']=plan_id
  checked['baseline_run_id']=source['id']
@@ -456,7 +496,7 @@ def evaluate_strategy(req:StrategyEvaluation):
  frame=pd.read_csv(io.StringIO(source['input_csv']))
  frame['wind_kw']*=req.wind_scale
  frame['pv_kw']*=req.pv_scale
- checked=balance(Request(csv=(source['input_csv'] if req.wind_scale==1 and req.pv_scale==1 else frame.to_csv(index=False)),parameters=req.parameters,model=source.get('model','aggregate'),operating_condition=source.get('operating_condition'),engineering_revision=source.get('engineering',{}).get('revision'),network=source.get('network'),source_import=source.get('source_import'),network_parameters=source.get('network_parameters',{}),stages=source.get('stages',[]),failed_lines=source.get('failed_lines',[]),branch_limit_kw=source.get('branch_limit_kw',5000),scenario_id=source.get('scenario_id'),production_sequence_id=(source.get('production_sequence_id') if req.wind_scale==1 and req.pv_scale==1 else None),project_id=source.get('project_id'),project_revision=(project_record(source['project_id'])['revision'] if source.get('project_id') else None)))
+ checked=balance(Request(operating_scenario_id=derived_operating_scenario(source,csv=(None if req.wind_scale==1 and req.pv_scale==1 else frame.to_csv(index=False))),csv=(source['input_csv'] if req.wind_scale==1 and req.pv_scale==1 else frame.to_csv(index=False)),parameters=req.parameters,model=source.get('model','aggregate'),operating_condition=source.get('operating_condition'),engineering_revision=source.get('engineering',{}).get('revision'),network=source.get('network'),source_import=source.get('source_import'),network_parameters=source.get('network_parameters',{}),stages=source.get('stages',[]),failed_lines=source.get('failed_lines',[]),branch_limit_kw=source.get('branch_limit_kw',5000),scenario_id=source.get('scenario_id'),production_sequence_id=(source.get('production_sequence_id') if req.wind_scale==1 and req.pv_scale==1 else None),project_id=source.get('project_id'),project_revision=(project_record(source['project_id'])['revision'] if source.get('project_id') else None)))
  checked['baseline_run_id']=source['id']
  checked['strategy_adjustments']=req.model_dump(exclude={'source_run_id'})
  checked['interpretation']='同一时间轴、阶段、拓扑与故障场景下复算；资源沿用基准接入位置，故障场景容量上限仍生效；风光系数调整出力，不等同装机优化。'

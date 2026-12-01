@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import ScenarioSettingsWorkspace from './ScenarioSettingsWorkspace.vue';
+import WorkflowGuide from './WorkflowGuide.vue';
+import AnnualScenarioWorkspace from './AnnualScenarioWorkspace.vue';
+import AnnualStrategyWorkspace from './AnnualStrategyWorkspace.vue';
 import ParameterDialog from "./ParameterDialog.vue";
-import { inspectTimeSeries } from "./timeSeries";
+import { timeSeriesAxis,inspectTimeSeries } from "./timeSeries";
 import SourceStudy from "./SourceStudy.vue";
 import IntegrationWorkspace from "./IntegrationWorkspace.vue";
 import ProjectOverview from "./ProjectOverview.vue";
@@ -22,7 +24,7 @@ import RestorationWorkspace from "./RestorationWorkspace.vue";
 import ScenarioWorkspace from "./ScenarioWorkspace.vue";
 import ModuleWorkspace from "./ModuleWorkspace.vue";
 import { ref } from "vue";
-import BalanceWorkspace from "./BalanceWorkspace.vue";
+import AnnualBalanceWorkspace from "./AnnualBalanceWorkspace.vue";
 import { workspaces, resolveWorkspace, stepLabels } from "./workspaceRegistry";
 import { useEngineeringProject } from "./useEngineeringProject";
 import { watch } from "vue";
@@ -68,17 +70,18 @@ const {
   workspaceId,
 } = useEngineeringContext();
 const scenarioLibraryOpen = ref(false);
-const scenarioLibraryTab = ref("典型场景库");
+const scenarioLibraryTab = ref("保供场景库");
 watch(
   () => project.value?.id,
   () => {
     scenarioLibraryOpen.value = false;
-    scenarioLibraryTab.value = "典型场景库";
+    scenarioLibraryTab.value = "保供场景库";
   },
 );
 </script>
 <template>
   <p v-if="error" class="error" role="alert">{{ error }}</p>
+  <WorkflowGuide/>
   <div
     v-if="
       [
@@ -106,12 +109,7 @@ watch(
       @click="navigateSection(active, s)"
     >
       {{ stepLabels[s] || s }}</button
-    ><button
-      v-if="workspaceId === 'results.workspace' && subsection === '成果与交付'"
-      @click="subsection = '示范区实证'"
     >
-      示范区实证
-    </button>
   </div>
   <template v-if="active === '工程工作台' && project"
     ><ProjectOverview
@@ -135,7 +133,7 @@ watch(
     <article v-if="subsection === '数据版本管理'">
       <h3>数据校验与版本核对</h3>
       <p>
-        源荷：{{ inspectTimeSeries(csv).count }}小时，{{
+        源荷：{{ timeSeriesAxis(csv).durationHours }}小时，{{
           inspectTimeSeries(csv).totalIssues
         }}项格式问题。网络：{{
           customNetwork
@@ -146,7 +144,7 @@ watch(
       <p>
         下方查看已保存的数据版本；逐设备计算还需在对应模式核对台账版本、设备曲线与模型限制，格式通过不代表全部模型可计算。
       </p>
-      <button @click="navigateSection('保供场景生成', '典型场景库')">
+      <button @click="navigateSection('保供场景生成', '保供场景库')">
         继续到场景设置
       </button>
     </article>
@@ -177,27 +175,18 @@ watch(
       :network="customNetwork"
     />
   </div>
-  <ScenarioSettingsWorkspace v-else-if="active==='保供场景生成'"/>
-  <BalanceWorkspace v-else-if="active === '电力电量平衡'" />
-  <StrategyWorkspace v-else-if="active === '保供能力提升'" :result="result" />
-  <EffectEvaluation
-    v-else-if="active === '方案与报告' && subsection === '质效评价'"
-    :project-id="project?.id || ''"
-  /><DeliverablesWorkspace
-    v-else-if="
-      active === '方案与报告' &&
-      ['示范区实证', '成果与交付'].includes(subsection)
-    "
-    :project-id="project?.id || ''"
-    :section="subsection"
-  /><ReportWorkspace
+  <AnnualScenarioWorkspace v-else-if="active==='保供场景生成'"/>
+
+  <AnnualBalanceWorkspace v-else-if="active === '电力电量平衡'" />
+  <AnnualStrategyWorkspace v-else-if="active === '保供能力提升'" />
+  <ReportWorkspace
     :section="subsection"
     v-else-if="active === '方案与报告'"
     :project-id="project?.id || ''"
     @open="load"
   />
   <DevelopmentPlan
-    v-else-if="active === '系统与接口' && subsection === '功能规划与验收'"
+    v-else-if="active === '系统与接口' && subsection === '功能使用指南'"
   /><IntegrationWorkspace
     :initial-module="integrationModule"
     v-else-if="active === '系统与接口'"

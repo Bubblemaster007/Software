@@ -159,7 +159,7 @@ const commitSettings=useParameterTransaction(settingsOpen,{name,mode,start,dt,se
   <article data-testid="annual-workspace">
     <h3>逐设备年度滚动计算</h3>
     <p>读取已保存工程的辐射网与台账。逐窗口优化，提交前缀后传递源储能量、启停、运行小时和保供中断前史。统计累计实际提交区间，支持完整日历年与指定时段。</p>
-    <p>工程版本 {{project?.revision ?? '—'}} · 台账版本 {{engineering?.revision ?? '—'}}。前瞻窗口最多672步且最长168小时，支持2至100节点。年度全局最优性与项目规模性能验收待完成。</p>
+    <p>工程版本 {{project?.revision ?? '—'}} · 台账版本 {{engineering?.revision ?? '—'}}。前瞻窗口最多672步且最长168小时，支持2至100节点。请结合求解状态、最优性界限和运行时限评估结果。</p>
     <p v-if="error" class="error" role="alert">{{error}}</p>
     <button class="settings-trigger" @click="settingsOpen=true">年度滚动参数</button><ParameterDialog transactional @apply="commitSettings()" v-model:open="settingsOpen" title="年度滚动参数"><div class="fields">
       <label>名称<input v-model="name" :disabled="busy"></label>

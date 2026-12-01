@@ -1,0 +1,10 @@
+{
+  "status": "passed",
+  "cancelled_job": "e84da075e0ae4943b14ac659bd54593e",
+  "completed_annual_archives": 1,
+  "retry_job": "c32a0777150c47db92b412710d75062d",
+  "retry_annual_samples": 2,
+  "frozen_inputs_equal": true,
+  "original_archives_unchanged": true,
+  "scope": "真实历史8760小时汇总模型任务；参数未地区校准，验证取消、部分年度查看及冻结重试"
+}

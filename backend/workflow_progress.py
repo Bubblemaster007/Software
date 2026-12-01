@@ -16,8 +16,17 @@ def task_time(value):
   except (ValueError,TypeError):return 0
 
 def signature(state):
- keys=('csv','network','parameters','stages','model','networkParameters','failedLines','branchLimit','scenarioId','productionSequenceId')
- return json.dumps({k:state.get(k) for k in keys},sort_keys=True,ensure_ascii=False)
+ keys=('csv','network','parameters','stages','model','networkParameters','failedLines','branchLimit','scenarioId','productionSequenceId','annualSelection')
+ values={k:state.get(k) for k in keys}
+ # Saving the UI materializes these API defaults. Compare effective settings,
+ # while retaining invalid/unknown input as-is instead of declaring it valid.
+ from backend.app import NetworkParameters,Parameters
+ from backend.network_data import Network
+ for key,schema in [('networkParameters',NetworkParameters),('parameters',Parameters),('network',Network)]:
+  if isinstance(values[key],dict):
+   try:values[key]=schema.model_validate(values[key]).model_dump()
+   except ValueError:pass
+ return json.dumps(values,sort_keys=True,ensure_ascii=False)
 
 @router.get('/{project_id}')
 def snapshot(project_id:str):
@@ -37,7 +46,7 @@ def snapshot(project_id:str):
    for id,status,meta,raw,created in records:
     meta=json.loads(meta);frozen=json.loads(raw).get('project',{})
     jobs.append({'id':id,'module':meta.get('module'),'status':status,'progress':meta.get('progress'),'created':created,'created_epoch':task_time(created),
-     'project_revision':frozen.get('revision'),'matches_saved_input':signature(frozen.get('state',{}))==signature(state)})
+     'finished_epoch':task_time(meta.get('finished')),'project_revision':frozen.get('revision'),'matches_saved_input':signature(frozen.get('state',{}))==signature(state)})
   if 'native_jobs' in tables:
    for (raw,) in c.execute('SELECT payload FROM native_jobs WHERE project_id=? ORDER BY created DESC,rowid DESC',(project_id,)):
     job=json.loads(raw);config=job.get('config',{});network=config.get('case33_network',{})
@@ -45,7 +54,7 @@ def snapshot(project_id:str):
     matches=matches and all(network.get(k)==v for k,v in state.get('networkParameters',{}).items()) and network.get('branch_limit_kw')==state.get('branchLimit',5000)
     jobs.append({'id':job['id'],'module':'native','status':job['status'],'created':job.get('created'),'created_epoch':task_time(job.get('created')),
      'project_revision':job.get('project_revision'),'matches_saved_input':matches})
-  jobs.sort(key=lambda j:(j['created_epoch'],j['id']),reverse=True)
+  jobs.sort(key=lambda j:(max(j['created_epoch'],j.get('finished_epoch',0)),j['id']),reverse=True)
   scenario_evidence={'state':'pending','scenario_id':state.get('scenarioId'),'production_id':state.get('productionSequenceId')}
   if scenario_evidence['scenario_id'] or scenario_evidence['production_id']:
    valid=True
@@ -71,6 +80,17 @@ def snapshot(project_id:str):
    try:valid=configuration_matches(state['scenarioConfiguration'],state) and scenario_evidence['state']!='stale'
    except (ValueError,TypeError,AttributeError):valid=False
    scenario_evidence['state']='applied' if valid else 'stale'
+  if state.get('annualSelection',{}):
+   selection=state['annualSelection'];valid=False
+   if 'probability_artifacts' in tables:
+    row=c.execute("SELECT payload FROM probability_artifacts WHERE id=? AND kind='sets' AND project_id=? ORDER BY version DESC LIMIT 1",(selection.get('set_id'),project_id)).fetchone()
+    if row:
+     annual=json.loads(row[0]);valid=bool(annual.get('samples'))
+     if valid:
+      ref=annual['samples'][0]
+      frozen=c.execute("SELECT payload FROM probability_artifacts WHERE id=? AND version=? AND kind='samples'",(ref['id'],ref['version'])).fetchone()
+      valid=bool(frozen) and json.loads(frozen[0]).get('network')==state.get('network')
+   scenario_evidence={'state':'applied' if valid else 'stale','annual_set_id':selection.get('set_id'),'object_type':'annual_set'}
   run_count=adjustment_count=0;latest=None
   if 'runs' in tables:
    run_count=c.execute("SELECT COUNT(*) FROM runs WHERE json_extract(payload,'$.project_id')=?",(project_id,)).fetchone()[0]

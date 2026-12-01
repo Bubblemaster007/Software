@@ -23,6 +23,13 @@ def read(exchange_id):
  return json.loads(row[0])
 def write(record):
  with closing(connection()) as c,c:c.execute('INSERT OR REPLACE INTO module_exchanges VALUES(?,?,?,?,?)',(record['id'],record['project_id'],record['module'],record['created'],json.dumps(record,ensure_ascii=False,allow_nan=False)))
+class OperatingReference(BaseModel):
+ model_config=ConfigDict(extra='forbid',allow_inf_nan=False)
+ kind:Literal['templates','samples']
+ id:str
+ version:int=Field(ge=1)
+ hour:int=Field(0,ge=0,le=8759)
+
 class ExchangeInput(BaseModel):
  model_config=ConfigDict(extra='forbid',allow_inf_nan=False)
  module:Module
@@ -30,6 +37,7 @@ class ExchangeInput(BaseModel):
  project_revision:int=Field(ge=1)
  source_run_id:str|None=None
  scenario_id:str|None=None
+ operating_reference:OperatingReference|None=None
  parameters:dict=Field(default_factory=dict)
 class Check(BaseModel):
  model_config=ConfigDict(extra='forbid',allow_inf_nan=False)
@@ -60,7 +68,7 @@ def schema():return {'input':ExchangeInput.model_json_schema(),'result':Result.m
 def create(req:ExchangeInput):
  project=project_record(req.project_id)
  if project['revision']!=req.project_revision:raise HTTPException(409,'工程版本已变化，请先刷新工程')
- source=None;scene=None
+ source=None;scene=None;point=None
  if req.source_run_id:
   from backend.app import get_run
   source=get_run(req.source_run_id)
@@ -69,10 +77,22 @@ def create(req:ExchangeInput):
   scene=scenario_record(req.scenario_id)
   if scene['project_id']!=req.project_id:raise HTTPException(422,'场景不属于当前工程')
  if source and (source.get('scenario_id') or None)!=(req.scenario_id or None):raise HTTPException(422,'交接场景须与基准计算一致')
+ if req.operating_reference:
+  from backend.annual_scenarios import read
+  import pandas as pd,io
+  ref=req.operating_reference;artifact=read(ref.kind,ref.id,ref.version)
+  if artifact['project_id']!=req.project_id:raise HTTPException(422,'运行点场景不属于工程')
+  frame=pd.read_csv(io.StringIO(artifact['event_csv'] if ref.kind=='templates' else artifact['csv']))
+  if ref.hour>=len(frame):raise HTTPException(422,'运行点超过所选场景时间轴')
+  if source and source.get('annual_sample_id')!=artifact['id']:raise HTTPException(422,'基准计算与运行点场景不对应')
+  point={'reference':ref.model_dump(),'artifact':artifact,'source_load_point':frame.iloc[ref.hour].to_dict(),'dynamic_time_scale':'由实际动态算法定义；不使用8760个小时点代替暂态过程','state_evidence':'初始SOC/短路比/惯量/控制参数须由真实运行结果或用户提供；不按供需平衡推断动态稳定'}
+  if ref.kind=='samples':point['failed_lines']=[int(k) for k,v in artifact['line_status'].items() if not v[ref.hour]]
+  elif artifact['fault_mode']=='conditional':point['failed_lines']=None;point['fault_state']='尚未确定条件故障实现'
+  else:point['failed_lines']=[f['line_id'] for f in artifact['faults'] if f['trigger_hour']<=ref.hour and (f['recovery_hour'] is None or f['recovery_hour']>ref.hour)]
  from backend.workspace import case33
  from backend.app import read_draft
  module_name=next(m['name'] for m in MODULES if m['id']==req.module)
- snapshot={'contract_version':'1.0','module':req.module,'project':project,'baseline_run':source,'scenario':scene,'module_draft':read_draft(module_name,req.project_id),'network':((source.get('network') or case33()) if source else (project['state'].get('network') or case33())) if (source or project.get('state',{})).get('model')=='case33' else None,'engineering':source['engineering'] if source and source.get('engineering') else inventory_record(req.project_id),'engineering_basis':'baseline_run' if source and source.get('engineering') else 'current_saved_inventory','parameters':req.parameters,'units':schema()['units'],'input_basis':'baseline_run为已归档计算快照；project.state为工程当前输入，两者可不同，适配器必须明确采用的依据。module_draft保留原字段单位，parameters按统一单位显式映射，不自动将草稿视为已校准模型。'}
+ snapshot={'operating_point':point,'contract_version':'1.0','module':req.module,'project':project,'baseline_run':source,'scenario':scene,'module_draft':read_draft(module_name,req.project_id),'network':((source.get('network') or case33()) if source else (project['state'].get('network') or case33())) if (source or project.get('state',{})).get('model')=='case33' else None,'engineering':source['engineering'] if source and source.get('engineering') else inventory_record(req.project_id),'engineering_basis':'baseline_run' if source and source.get('engineering') else 'current_saved_inventory','parameters':req.parameters,'units':schema()['units'],'input_basis':'baseline_run为已归档计算快照；project.state为工程当前输入，两者可不同，适配器必须明确采用的依据。module_draft保留原字段单位，parameters按统一单位显式映射，不自动将草稿视为已校准模型。'}
  try:encoded=json.dumps(snapshot,ensure_ascii=False,sort_keys=True,allow_nan=False)
  except (ValueError,TypeError):raise HTTPException(422,'参数必须为有限JSON值')
  if len(encoded)>10000000:raise HTTPException(422,'交接输入超过10MB限制')

@@ -1,0 +1,6 @@
+{
+  "status": "passed",
+  "blocked_external_origins": [],
+  "page_errors": [],
+  "scope": "浏览器阻断所有非localhost请求，已验证既有数据查看、月视图、模板故障编辑器、年度集合/频率、实际后台年度结果；不是整机物理断网冷启动或所有专项全过程验收"
+}

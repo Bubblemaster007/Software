@@ -56,16 +56,13 @@ export const workspaces: WorkspaceDefinition[] = [
     "▤",
     "数据准备",
     "数据管理",
-    ["电源台账", "储能台账", "负荷与保供目标", "分类目标与优先级", "典型场景库"],
+    ["电源台账", "储能台账", "负荷与保供目标", "分类目标与优先级", "保供场景库"],
     ["workspace.settings"],
   ),
-  define("scenario.workspace", "场景生成设置", "≈", "场景生成", "保供场景生成", [
-    "近中远期全年背景",
-    "源荷增长与极端窗口",
-    "故障与恢复场景",
-    "生产序列嵌入",
-    "典型场景库",
-    "分类目标与优先级",
+  define("scenario.workspace", "场景生成", "≈", "场景生成", "保供场景生成", [
+    "常规场景生成",
+    "极端保供场景",
+    "年度联合场景",
   ]),
   define(
     "balance.workspace",
@@ -92,7 +89,7 @@ export const workspaces: WorkspaceDefinition[] = [
     "↗",
     "保供优化",
     "保供能力提升",
-    ["效果对比", "策略库", "资源调整"],
+    ["策略生成与效果对比"],
   ),
   define(
     "optimization.investment",
@@ -109,14 +106,7 @@ export const workspaces: WorkspaceDefinition[] = [
       "灵活组网",
     ],
   ),
-  define("results.workspace", "成果管理", "▣", "成果管理", "方案与报告", [
-    "计算档案",
-    "方案对比",
-    "质效评价",
-    "成果与交付",
-    "配置方案",
-    "示范区实证",
-  ]),
+  define("results.workspace", "成果管理", "▣", "成果管理", "方案与报告", ["计算结果","方案对比"]),
   define(
     "research.disaster",
     "承灾极限分析",
@@ -124,7 +114,7 @@ export const workspaces: WorkspaceDefinition[] = [
     "专项研究",
     "承灾极限分析",
     ["承灾边界", "分析设置", "薄弱环节"],
-    ["workspace.settings"],
+    [],
   ),
   define("research.island", "离网稳定判别", "◎", "专项研究", "离网稳定判别", [
     "风险结果",
@@ -140,11 +130,11 @@ export const workspaces: WorkspaceDefinition[] = [
     ["恢复序列", "恢复分区", "启动资源", "一二次约束"],
     ["workspace.settings"],
   ),
-  define("system.plan", "功能规划与验收", "✓", "系统管理", "系统与接口", [
-    "功能规划与验收",
+  define("system.plan", "功能使用指南", "✓", "系统管理", "系统与接口", [
+    "功能使用指南",
   ]),
   define("system.integration", "接口与交接", "⇄", "系统管理", "系统与接口", [
-    "接入清单",
+    "功能清单",
     "算法接口",
     "交接任务",
   ]),
@@ -153,6 +143,13 @@ export const workspaces: WorkspaceDefinition[] = [
   ]),
 ];
 export function resolveWorkspace(menu: string, section?: string) {
+  if(menu==="历史时序研究")return workspaces.find(w=>w.id==="scenario.workspace")!;
+  if(menu==="保供场景生成"){
+    if(["保供场景库","极端保供场景库","典型场景库"].includes(section||""))section="极端保供场景";
+    if(section==="年度联合场景生成")section="年度联合场景";
+  }
+  if(section === "功能规划与验收") section="功能使用指南";
+  if(section === "接入清单") section="功能清单";
   if (menu === "系统与接口" && section === "计算任务")
     return workspaces.find((w) => w.id === "balance.workspace")!;
   if (
@@ -176,4 +173,4 @@ export const stepLabels: Record<string, string> = {
   成果与交付: "报告与交付",
 };
 
-export const stageDisplayNames:Record<string,string>={'场景生成':'场景生成设置'};
+export const stageDisplayNames:Record<string,string>={'场景生成':'场景生成'};

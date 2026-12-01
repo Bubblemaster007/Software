@@ -1,0 +1,36 @@
+{
+  "status": "complete",
+  "runtime_seconds": 1.2190000000118744,
+  "annual_steps": 8760,
+  "selected_assets": [
+    {
+      "asset_id": "D",
+      "name": "隔离候选电源",
+      "node": 1,
+      "commission_year": 2026,
+      "retirement_year": 2041,
+      "sizing_mode": "continuous",
+      "power_fraction": 0.5,
+      "energy_fraction": null,
+      "fuel_fraction": 1.0,
+      "fuel_budget_mode": "fixed_stock",
+      "reference_power_kw": 20.0,
+      "reference_energy_kwh": null,
+      "power_kw": 10.0,
+      "energy_kwh": null
+    }
+  ],
+  "resource_scale_objective": 1.5,
+  "solver": {
+    "status": 0,
+    "message": "Optimization terminated successfully. (HiGHS Status 7: Optimal)",
+    "relative_gap": 0.0,
+    "requested_gap": 0.001,
+    "variables": 157687,
+    "constraints": 376687,
+    "verified_relative_gap": 0.0,
+    "resource_scale_dual_bound": 1.5
+  },
+  "economic_objective": null,
+  "scope": "人工两节点全年连续输入隔离验证，非地区性能验收"
+}

@@ -1,0 +1,61 @@
+{
+  "project_id": "094d55fac75d4fb08d4772e856c9b165",
+  "background_id": "90cb6189b94347d79a270d2ae2e08a26",
+  "template_ids": [
+    "8d998ee62a5e47c0a8fb78f1734784de",
+    "cdcba034764143b39d48e6a28e312a0a",
+    "404d61b45f444f2abc8df3b324912e04"
+  ],
+  "set_id": "80706f9df19a4dd493ad0e76bbbf52f1",
+  "statistics": {
+    "samples": 12,
+    "bands": [
+      {
+        "hazard_key": "软件验证风速年最大值假设",
+        "lower_return_period": 10,
+        "upper_return_period": 30,
+        "probability": 0.06666666666666668,
+        "observed_count": 0,
+        "sample_frequency": 0,
+        "wilson95": [
+          0,
+          0.2424940066552408
+        ],
+        "sampling_deviation": -0.06666666666666668
+      },
+      {
+        "hazard_key": "软件验证风速年最大值假设",
+        "lower_return_period": 30,
+        "upper_return_period": 50,
+        "probability": 0.013333333333333332,
+        "observed_count": 0,
+        "sample_frequency": 0,
+        "wilson95": [
+          0,
+          0.2424940066552408
+        ],
+        "sampling_deviation": -0.013333333333333332
+      },
+      {
+        "hazard_key": "软件验证风速年最大值假设",
+        "lower_return_period": 50,
+        "upper_return_period": null,
+        "probability": 0.02,
+        "observed_count": 1,
+        "sample_frequency": 0.08333333333333333,
+        "wilson95": [
+          0.014865094404917123,
+          0.3538799111411169
+        ],
+        "sampling_deviation": 0.06333333333333332
+      }
+    ],
+    "scope": "有限独立年度样本频率与Wilson95区间；区间覆盖不能证明灾害模型已地区校准；稀有事件需要更大样本"
+  },
+  "job_id": "9187a96e5f294267b6bb1def8089cb81",
+  "job_status": "succeeded",
+  "annual_rows": 8760,
+  "runtime_seconds": 0.6719999999913853,
+  "console_errors": [],
+  "scope": "真实历史源荷软件流程验证；灾害概率/故障均为明确人工假设；资源参数未地区校准"
+}

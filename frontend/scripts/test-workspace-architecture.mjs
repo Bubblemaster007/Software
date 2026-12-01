@@ -10,6 +10,8 @@ try{
  assert.equal(resolveWorkspace('数据管理','电网拓扑').id,'data.network');
  assert.equal(resolveWorkspace('保供场景生成','生产序列嵌入').id,'scenario.workspace');
  assert.equal(workspaces.filter(w=>w.stage==='场景生成').length,1);
+ assert.deepEqual(workspaces.find(w=>w.id==='scenario.workspace').sections,['常规场景生成','极端保供场景','年度联合场景']);
+ for(const section of ['极端保供场景','年度联合场景','年度联合场景生成','保供场景库'])assert.equal(resolveWorkspace('保供场景生成',section).id,'scenario.workspace');
  const {useCommands}=await server.ssrLoadModule('/src/commands.ts');
  let count=0,finish,errors=[];let enabled=true;
  const commands=useCommands([{id:'save',label:'保存',execute:()=>{count++;return new Promise(r=>finish=r)},enabled:()=>enabled},{id:'hidden',label:'隐藏',execute:()=>count++,visible:()=>false},{id:'fail',label:'失败',execute:()=>{throw Error('真实失败')}}],e=>errors.push(e));

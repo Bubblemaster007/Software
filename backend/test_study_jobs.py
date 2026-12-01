@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 import copy
 import json
+import sqlite3
 import unittest
 from fastapi.testclient import TestClient
 from backend.app import app
@@ -198,6 +199,30 @@ class StudyJobTests(unittest.TestCase):
         self.assertEqual(r['status'], 'failed')
         self.assertIn('摘要不匹配', r['error'])
 
+    def test_status_reads_do_not_materialize_frozen_input_or_result(self):
+        job = self.submit()
+        # Corrupt large columns to prove metadata reads do not deserialize them;
+        # explicit snapshot retrieval must still inspect and reject the input.
+        with closing(jobs.connection()) as c, c:
+            c.execute('UPDATE study_jobs SET input=?,result=? WHERE id=?', ('invalid-input', 'invalid-result', job['id']))
+        self.assertEqual(jobs.get(job['id'])['status'], 'queued')
+        self.assertTrue(jobs.update(job['id'], {'queued'}, progress={'fraction': .2}))
+        connect = jobs.connection
+        def metadata_only():
+            c = connect()
+            c.set_authorizer(lambda action, table, column, database, trigger:
+                            sqlite3.SQLITE_DENY if action == sqlite3.SQLITE_READ and table == 'study_jobs'
+                            and column in ('input', 'result') else sqlite3.SQLITE_OK)
+            return c
+        with patch.object(jobs, 'connection', side_effect=metadata_only):
+            self.assertEqual(jobs.get(job['id'])['status'], 'queued')
+            self.assertEqual(jobs.history(self.project['id'])[0]['progress']['fraction'], .2)
+            jobs.audit()
+        with self.assertRaises(json.JSONDecodeError):
+            jobs.get(job['id'], include_input=True)
+        with self.assertRaises(json.JSONDecodeError):
+            jobs.get(job['id'], include_result=True)
+
     def test_real_disaster_worker_and_project_history_isolation(self):
         params = {'base': self.params, 'intensities': [0, 1], 'durations_hours': [1], 'samples': 1,
                   'criterion': 'energy_budget', 'judgement': 'empirical', 'fragilities': [
@@ -282,6 +307,16 @@ class StudyJobTests(unittest.TestCase):
         self.assertNotIn('<script>', report.text)
         self.assertIn('未提供或未执行样本外验证', report.text)
         self.assertEqual(self.client.get('/api/study-jobs/'+job['id']+'/csv?dataset=arbitrary').status_code, 422)
+
+
+    def test_legacy_annual_metadata_migration_preserves_frozen_payloads(self):
+        with closing(jobs.connection()) as c, c:
+            payload=json.dumps({'parameters':{'set_id':'saved-set','sample_id':'one'}})
+            c.execute('INSERT INTO study_jobs VALUES(?,?,?,?,?,?,?)',('legacy',self.project['id'],1,'succeeded',json.dumps({'module':'annual_balance','name':'旧档案'}),payload,'{"status":"complete"}'))
+            c.execute('DELETE FROM study_meta_migrations WHERE version=1')
+        record=jobs.get('legacy',True,True)
+        self.assertEqual(record['set_id'],'saved-set');self.assertEqual(record['sample_id'],'one')
+        self.assertEqual(record['input'],{'parameters':{'set_id':'saved-set','sample_id':'one'}});self.assertEqual(record['result'],{'status':'complete'})
 
 
 if __name__ == '__main__':

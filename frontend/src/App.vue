@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AnnualBalanceNavigation from './AnnualBalanceNavigation.vue';
 import DataDetails from './DataDetails.vue';
 import {computed} from 'vue';
 import ParameterDialog from "./ParameterDialog.vue";
@@ -71,7 +72,7 @@ const detailRows=computed(()=>workspaceId.value.startsWith('data.')?csv.value.tr
     @command="commandRegistry.execute"
     @project="openProject"
   >
-    <template #toolbar><template v-if="workspaceId==='scenario.workspace'&&scene.draft.value"><label class="toolbar-condition">运行工况 <select aria-label="场景运行工况" v-model="scene.draft.value.condition" @change="scene.draft.value.conditionConfirmed=true;scene.draft.value.step='background';if(scene.draft.value.condition==='常规运行'){scene.draft.value.faultMode='none';scene.draft.value.eventMode='none';scene.draft.value.eventCsv='';scene.clearEmbedded()}"><option>常规运行</option><option>极端保供</option></select></label></template><template v-if="workspaceId === 'balance.workspace'"
+    <template #toolbar><template v-if="workspaceId === 'balance.workspace'"
         ><select aria-label="计算模式" v-model="modeId">
           <optgroup label="普通计算">
             <option value="aggregate">汇总逐时平衡</option>
@@ -89,27 +90,7 @@ const detailRows=computed(()=>workspaceId.value.startsWith('data.')?csv.value.tr
               {{ m }}
             </option>
           </optgroup></select
-        ><select
-          v-if="balanceMode === '汇总／网络平衡'"
-          aria-label="结果工况筛选"
-          v-model="resultCondition"
-        >
-          <option value="all">全部结果工况</option>
-          <option value="normal">常规运行结果</option>
-          <option value="extreme">极端保供结果</option>
-          <option value="unknown">工况未记录</option></select
-        ><select
-          v-if="balanceMode === '汇总／网络平衡'"
-          aria-label="当前平衡结果"
-          :value="result?.id || ''"
-          @change="load(($event.target as HTMLSelectElement).value)"
-        >
-          <option value="" disabled>选择已存结果</option>
-          <option v-for="h in filteredHistory" :value="h.id">
-            {{ h.created }} · v{{ h.project_revision ?? "—" }} ·
-            {{ h.model === "case33" ? "网络" : "汇总" }}
-          </option>
-        </select></template
+        ></template
       ></template
     >
     <WorkspaceHost /><template #right
@@ -130,9 +111,8 @@ const detailRows=computed(()=>workspaceId.value.startsWith('data.')?csv.value.tr
     >
     <template #bottom
       ><template v-if="layout.bottom.value === '计算任务'"
-        ><TaskPanel
-      /></template>
-      <ul v-else-if="layout.bottom.value === '校验信息'">
+        ><AnnualBalanceNavigation v-if="['balance.workspace','optimization.strategy'].includes(workspaceId)"/><TaskPanel v-else/></template>
+      <template v-else-if="layout.bottom.value==='计算状态列表'"><AnnualBalanceNavigation v-if="['balance.workspace','optimization.strategy'].includes(workspaceId)"/><TaskPanel v-else/></template><ul v-else-if="layout.bottom.value === '校验信息'">
         <li v-for="v in validation">{{ v }}</li>
         <li v-if="!validation.length">尚未执行当前输入校验。</li>
       </ul>
@@ -171,7 +151,7 @@ const detailRows=computed(()=>workspaceId.value.startsWith('data.')?csv.value.tr
         小时。随机、逐设备、年度和原生模式保留独立输入限制与归档。
       </p>
       <p>
-        阿拉山口为历史重建数据集，来源与质量说明随输入保留。确定性轨迹的时段占比与累计电量不等同于灾害概率或期望。离网稳定动态方程、权重及验证资料待接入。
+        阿拉山口为历史重建数据集，来源与质量说明随输入保留。确定性轨迹的时段占比与累计电量不等同于灾害概率或期望。请导入动态模型、模型权重及验证数据后进行离网稳定校核。
       </p>
       <p>版本 0.1.0 · Vue 3 / 本地离线工程工作空间</p>
     </article></ParameterDialog

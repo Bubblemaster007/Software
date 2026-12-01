@@ -25,6 +25,19 @@ class WorkflowProgressTests(unittest.TestCase):
   self.assertEqual(self.db.total_changes,before);self.assertEqual(self.db.execute('SELECT status FROM study_jobs WHERE project_id="A"').fetchone()[0],'running')
  def test_old_snapshot_detected_without_revision_only_false_positive(self):
   self.job(csv='old csv');self.assertFalse(progress.snapshot('A')['jobs'][0]['matches_saved_input'])
+ def test_network_defaults_materialized_by_ui_do_not_stale_the_job(self):
+  implicit={**self.state,'networkParameters':{'wind_node':1,'pv_node':1}}
+  explicit={**self.state,'networkParameters':{'wind_node':1,'pv_node':1,'voltage_min_pu':.95,'voltage_max_pu':1.05,'linear_voltage_guard_pu':.955}}
+  self.assertEqual(progress.signature(implicit),progress.signature(explicit))
+  explicit['networkParameters']['voltage_min_pu']=.94
+  self.assertNotEqual(progress.signature(implicit),progress.signature(explicit))
+ def test_network_numbers_survive_browser_json_roundtrip(self):
+  network={'name':'number roundtrip','base_voltage_kv':10.0,'nodes':[{'node':1,'pd_kw':0.0},{'node':2,'pd_kw':100.0}],'lines':[{'line':1,'from_node':1,'to_node':2,'r_ohm':0.0,'x_ohm':0.0}]}
+  original={**self.state,'network':network}
+  browser=json.loads(json.dumps(original).replace('10.0','10').replace('100.0','100').replace('0.0','0'))
+  self.assertEqual(progress.signature(original),progress.signature(browser))
+  browser['network']['nodes'][1]['pd_kw']=101
+  self.assertNotEqual(progress.signature(original),progress.signature(browser))
  def test_empty_project_and_missing_tables_are_not_completed(self):
   r=progress.snapshot('A');self.assertEqual(r['scenario_count'],0);self.assertEqual(r['source_study_count'],0);self.assertEqual(r['run_count'],0);self.assertEqual(r['jobs'],[])
  def test_archive_parameters_changed(self):
@@ -40,6 +53,8 @@ class WorkflowProgressTests(unittest.TestCase):
   record={'id':'new-native','status':'failed','created':'2026-11-22T12:00:00','csv':'saved csv'}
   self.db.execute('INSERT INTO native_jobs VALUES(?,?,?,?)',('new-native','A',record['created'],json.dumps(record)));self.db.commit()
   jobs=progress.snapshot('A')['jobs'];self.assertEqual(jobs[0]['id'],'new-native');self.assertGreater(jobs[0]['created_epoch'],jobs[1]['created_epoch'])
+  self.db.execute('UPDATE study_jobs SET meta=? WHERE project_id=?',(json.dumps({'module':'annual_balance','finished':2000000000}),'A'));self.db.commit()
+  jobs=progress.snapshot('A')['jobs'];self.assertEqual(jobs[0]['id'],'task');self.assertEqual(jobs[0]['finished_epoch'],2000000000)
  def test_history_is_not_application(self):
   self.db.execute('INSERT INTO scenarios VALUES(?,?)',('old','A'));self.db.commit()
   self.assertEqual(progress.snapshot('A')['scenario_evidence']['state'],'generated')

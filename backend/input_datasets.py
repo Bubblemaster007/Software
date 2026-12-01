@@ -30,7 +30,7 @@ def entries():
 @router.get('')
 def catalog():
  return {'datasets':[{'id':key,'name':name,'kind':kind,'available':p.is_file()} for key,(p,name,kind) in entries().items()],
-         'notes':ALASH_NOTES,'maximum_input_hours':8760}
+         'notes':ALASH_NOTES,'maximum_input_hours':8784}
 
 def alash_network():
  folder=ALASH/'02_拓扑数据'
@@ -43,7 +43,7 @@ def alash_network():
   'lines':[{k:r[k] for k in ('line','name','from_node','to_node','r_ohm','x_ohm','status')} for r in lines.to_dict('records')]}).model_dump()
 
 @router.get('/{dataset_id}/preview')
-def preview(dataset_id:str, start:int=Query(0,ge=0), hours:int=Query(168,ge=2,le=8760)):
+def preview(dataset_id:str, start:int=Query(0,ge=0), hours:int=Query(168,ge=2,le=8784)):
  item=entries().get(dataset_id)
  if not item:raise HTTPException(404,'数据集不存在')
  path,name,kind=item

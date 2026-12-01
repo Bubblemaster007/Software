@@ -1,0 +1,11 @@
+{
+  "status": "passed",
+  "rows": 8760,
+  "runtime_seconds": 9.328999999997905,
+  "event_start_hour": 3778,
+  "fault_start_hour": 3788,
+  "recovery_hour": 3838,
+  "shortage_during_post_event_fault_kw": 172.5,
+  "shortage_after_recovery_kw": 0.0,
+  "scope": "人工两节点8760小时真实节点调度/交流复核，非地区性能验证"
+}

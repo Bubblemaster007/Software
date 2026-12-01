@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {guidance} from "./guidance";
 import { computed, ref, watch, onBeforeUnmount } from 'vue';
 import { apiError } from './apiError';
 
@@ -286,7 +287,7 @@ onBeforeUnmount(() => {
 <title>{{c.name}}：{{c.objective_yuan}}元 / 概率{{c.plot_probability}} / {{names[c.validation_status]}}</title>
 </circle>
 </svg>
-<p>训练非支配：{{result.training_non_dominated.join(', ')||'无可行点'}}；已验证非支配（按样本外下界）：{{result.validated_non_dominated.join(', ')||'无'}}。动态校核按课题3资料交付状态显示。</p>
+<p>训练非支配：{{result.training_non_dominated.join(', ')||'无可行点'}}；已验证非支配（按样本外下界）：{{result.validated_non_dominated.join(', ')||'无'}}。请查看动态校核状态及对应依据。</p>
 <div class="scroll">
 <table>
 <tr>
@@ -318,7 +319,7 @@ onBeforeUnmount(() => {
 </tr>
 </table>
 </div>
-<p v-for="s in result.scope">{{s}}</p>
+<p v-for="s in result.scope">{{guidance(s)}}</p>
 </template>
 </article>
 <article v-if="detail">

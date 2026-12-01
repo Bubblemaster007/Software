@@ -30,14 +30,21 @@ export function inspectTimeSeries(csv:string):{count:number;issues:TimeSeriesIss
  const issue=(row:number,message:string)=>{totalIssues++;if(issues.length<20)issues.push({row,message})};
  if(lines[0]!==header)issue(1,'表头须为timestamp,load_kw,wind_kw,pv_kw');
  const rows=lines.slice(1).map((line,i)=>({line,row:i+2})).filter(item=>item.line.trim());
- if(rows.length<2||rows.length>8760)issue(0,'需提供2至8760条逐小时数据');
- let previous:number|undefined;
+ if(rows.length<2||rows.length>140256)issue(0,'需提供2至140256条历史数据');
+ let previous:number|undefined;let interval:number|undefined;
  for(const {line,row} of rows){
   const cells=line.split(',');
   if(cells.length!==4){issue(row,'应包含时间、负荷、风电、光伏四列');previous=undefined;continue}
-  try{const time=hour(cells[0],false);if(previous!==undefined&&time-previous!==3600000)issue(row,'与上一条有效时间不相差1小时，请检查重复、倒序或缺失时段');previous=time}catch{issue(row,'时间格式或日期无效，请使用年-月-日 时:分:秒');previous=undefined}
+  try{const time=hour(cells[0],false);if(previous!==undefined){const delta=time-previous;if(![900000,3600000].includes(delta)||(interval!==undefined&&delta!==interval))issue(row,'采样须为连续1小时或15分钟，请检查重复、倒序或缺失时段');interval=delta}previous=time}catch{issue(row,'时间格式或日期无效，请使用年-月-日 时:分:秒');previous=undefined}
   cells.slice(1).forEach((cell,i)=>{if(!cell.trim()||!Number.isFinite(Number(cell))||Number(cell)<0)issue(row,['负荷','风电','光伏'][i]+'须为有限非负数，不能留空')});
  }
  return {count:rows.length,issues,totalIssues};
 }
 
+
+export function timeSeriesAxis(csv:string){
+ const rows=csv.replace(/^\uFEFF/,'').trim().split(/\r?\n/).slice(1).filter(r=>r.trim());
+ let times:number[];try{times=rows.slice(0,2).map(r=>hour(r.split(',')[0],false))}catch{return {samples:rows.length,stepMinutes:0,durationHours:0}}
+ const stepMinutes=times.length>1?(times[1]-times[0])/60000:60;
+ return {samples:rows.length,stepMinutes,durationHours:rows.length*stepMinutes/60};
+}

@@ -46,6 +46,23 @@ class EngineeringTests(unittest.TestCase):
                 self.assertEqual(r['return_period_years'], 20)
             self.assertEqual(r['targets'][0]['target_hours'], 72 if r['region'] == '西部' else 48)
 
+    def test_ppt_catalog_definitions_and_targets_are_complete(self):
+        rows=self.c.get('/api/engineering/scenario-templates').json()['templates']
+        self.assertEqual({(r['kind'],r['region'],r['return_period_years']) for r in rows},
+            {('县域级','西部',t) for t in (20,50)} | {(k,r,t) for k in ('乡镇级',) for r in ('东部','中部','西部') for t in (20,50)} | {('村级',r,20) for r in ('东部','中部','西部')})
+        self.assertEqual([r['catalog_number'] for r in rows],['T1-%02d'%i for i in range(1,12)])
+        for row in rows:
+            self.assertEqual(row['source_reference']['classification_pages'],[14,15])
+            self.assertEqual(row['source_reference']['target_pages'],[19])
+            self.assertEqual(len(row['target_details']),3)
+            self.assertIn('36小时',row['time_scope'])
+            self.assertTrue(row['impact_scope']);self.assertTrue(row['disaster_impact'])
+            self.assertIsNone(row['probability'])
+            # Original goal dictionaries remain usable by the inventory editor.
+            self.assertNotIn('examples',row['targets'][0])
+        west=next(r for r in rows if r['region']=='西部')
+        self.assertEqual([t['priority_score_reference'] for t in west['target_details']],[.85,.73,.63])
+
     def test_priority_formula_and_cti_thresholds(self):
         body = {'cti': .75, 'historical_consequence': .8, 'repair_hours': 24, 'repair_reference_hours': 72,
                 'disaster_hours': 48, 'disaster_reference_hours': 72, 'supply_kw': 100, 'supply_reference_kw': 500,

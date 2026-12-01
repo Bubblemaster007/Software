@@ -245,7 +245,7 @@ onBeforeUnmount(() => stop());
         </div>
       </div>
     </div>
-    <footer class="engineering-status">
+    <footer class="engineering-status"><button class="task-list-toggle" :aria-expanded="bottom==='计算状态列表'" @click="emit('update:bottom',bottom==='计算状态列表'?'':'计算状态列表')">{{bottom==='计算状态列表'?'收起计算状态列表':'展开计算状态列表'}}</button>
       <span :class="busy ? 'running' : 'done'"
         >● {{ busy ? "处理中" : "就绪" }}</span
       ><span>{{ status }}</span

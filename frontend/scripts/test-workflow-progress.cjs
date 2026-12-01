@@ -19,5 +19,9 @@ const fs=require('node:fs'),ts=require('typescript'),assert=require('node:assert
  assert.equal(workflowStatuses({...input,snapshot:{...empty,scenario_evidence:{state:'applied'}}})['场景生成'].label,'已应用');
  assert.equal(workflowStatuses({...input,snapshot:{...empty,scenario_evidence:{state:'applied'}},dirty:true})['场景生成'].label,'待核对');
  assert.equal(taskProgress([{id:'old-study',status:'succeeded',created:1},{id:'new-native',status:'failed',created:'2026-11-22T00:00:00'}]).label,'计算失败');
+ const finishedAnnual={id:'annual',module:'annual_balance',status:'succeeded',created_epoch:1,finished_epoch:10,matches_saved_input:true};
+ s=workflowStatuses({...input,snapshot:{...empty,run_count:1,latest_run:{id:'nested-run',created_epoch:9,matches_saved_input:false},jobs:[finishedAnnual]}});
+ assert.equal(s['平衡分析'].label,'已完成');assert.ok(s['平衡分析'].detail.includes('annual'));
+ assert.equal(taskProgress([{id:'later-submitted',status:'failed',created_epoch:3},finishedAnnual]).label,'已完成');
  console.log('PASS: 五阶段空状态、准备保存、运行优先级、失败/未完整、旧输入待复算、归档与读取失败');
 })();

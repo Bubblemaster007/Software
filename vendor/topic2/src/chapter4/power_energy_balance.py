@@ -60,6 +60,8 @@ def _weighted_groups(sequence_df: pd.DataFrame) -> list[tuple[str, float, pd.Dat
 def analyze_power_energy_balance(
     sequence_df: pd.DataFrame,
     resource_config: dict[str, Any] | BalanceResourceConfig | None = None,
+    *,
+    checkpoint=None,
 ) -> tuple[dict[str, float], pd.DataFrame]:
     """Analyze 8760 h random production sequences and return metrics plus hourly dispatch."""
     cfg = (
@@ -102,6 +104,8 @@ def analyze_power_energy_balance(
 
         rows = []
         for i, row in group.iterrows():
+            if checkpoint is not None and i % 24 == 0:
+                checkpoint(i, len(group))
             demand = float(load.iloc[i])
             re_kw = float(renewable.iloc[i])
             firm_grid_limit = min(float(cfg.firm_supply_kw) + float(grid_limit.iloc[i]), float(network_limit.iloc[i]))
@@ -160,6 +164,8 @@ def analyze_power_energy_balance(
                 }
             )
 
+        if checkpoint is not None:
+            checkpoint(len(group), len(group))
         hourly = pd.DataFrame(rows)
         hourly_parts.append(hourly)
         scenario_metrics.append(

@@ -240,7 +240,7 @@ def inventory_snapshot(project_id: str, revision: int | None = None):
 
 
 def validate_nodes(inventory: Inventory, project):
-    if inventory.scenario_template_id and inventory.scenario_template_id not in {r['id'] for r in scenario_templates()}:
+    if inventory.scenario_template_id and inventory.scenario_template_id not in {r['id'] for r in scenario_templates()} | {r['id'] for r in project.get('state',{}).get('supplyScenarios',[])}:
         raise ValueError('典型场景模板编号不存在')
     network = project['state'].get('network')
     nodes = {n['node'] for n in network['nodes']} if network else set(range(1, 34))
@@ -326,16 +326,8 @@ def regional_targets(region: str):
 
 
 def scenario_templates():
-    rows = []
-    for kind in KINDS:
-        for region in (('西部',) if kind == '县域级' else REGIONS):
-            for period in ((20,) if kind == '村级' else (20, 50)):
-                rows.append({'id': f'{kind}-{region}-{period}', 'kind': kind, 'region': region, 'return_period_years': period,
-                             'name': f'{region}{kind}·{period}年一遇', 'targets': regional_targets(region),
-                             'hazard_examples': {'西部': ['雨雪冰冻', '覆冰'], '东部': ['台风', '洪涝'], '中部': ['暴雨', '内涝']}[region],
-                             'calibrated': False, 'probability': None,
-                             'provenance': '完整中期PPT第14—15、19页；模板须按示范区确认，不自动生成设备故障概率'})
-    return rows
+    from backend.topic1_scenario_catalog import catalog
+    return catalog(regional_targets)
 
 
 @router.get('/scenario-templates')

@@ -27,6 +27,16 @@ class ContinuousInvestmentTests(unittest.TestCase):
             candidate = {'asset_id': 'D', 'sizing_mode': 'continuous', 'capex_yuan': 1000} | (cost or {})
         return investment_plan(InvestmentInput.model_validate(self.values | {'candidates': [candidate]} | (changes or {})), inv, self.network)
 
+    def test_non_economic_resource_objective_is_bounded_and_shared(self):
+        result=self.solve(changes={'non_economic':True})
+        self.assertIsNone(result['objective_yuan'])
+        self.assertGreater(result['resource_scale_objective'],0)
+        self.assertEqual(result['cashflows'],[])
+        self.assertNotIn('capex_yuan',result['selected_assets'][0])
+        self.assertAlmostEqual(result['selected_assets'][0]['power_kw'],10,places=4)
+        self.assertLessEqual(result['selected_assets'][0]['energy_kwh'],100)
+        self.assertTrue(result['non_economic'])
+
     def test_storage_independent_power_energy_and_actual_soc(self):
         result = self.solve()
         a = result['selected_assets'][0]

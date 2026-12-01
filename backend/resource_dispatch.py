@@ -48,9 +48,10 @@ class DispatchInput(StrictModel):
     elapsed_hours: float = Field(0, ge=0, le=1000000)
     prior_target_history_complete: bool = False
     initial_state_provenance: str = Field('用户声明的初态', min_length=1, max_length=2000)
-    steps: int = Field(24, ge=1, le=672)
+    steps: int = Field(24, ge=1, le=8760)
+    annual_design: bool = False
     step_hours: float = Field(1, gt=0, le=1)
-    grid_available_kw: list[float] = Field(default_factory=lambda: [0], min_length=1, max_length=672)
+    grid_available_kw: list[float] = Field(default_factory=lambda: [0], min_length=1, max_length=8760)
     grid_energy_yuan_per_kwh: float = Field(.5, ge=0, le=100000)
     storage_cycle_yuan_per_kwh: float = Field(.002, ge=0, le=100000)
     source_start_cost_yuan: float = Field(.0001, ge=0, le=100000)
@@ -90,7 +91,9 @@ class DispatchInput(StrictModel):
         if not any(abs(self.step_hours-v) < 1e-10 for v in supported_steps):
             raise ValueError('时间步仅支持1/5/15/30/60分钟')
         self.step_hours = min(supported_steps, key=lambda v: abs(self.step_hours-v))
-        if self.steps * self.step_hours > 168:
+        if self.annual_design and (self.steps!=8760 or self.step_hours!=1):
+            raise ValueError('年度联合设计固定8760个小时样本')
+        if not self.annual_design and (self.steps * self.step_hours > 168 or self.steps>672):
             raise ValueError('逐设备交互计算当前限168小时')
         if self.voltage_min_pu >= self.voltage_max_pu:
             raise ValueError('电压下限须小于上限')

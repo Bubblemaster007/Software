@@ -56,7 +56,7 @@ class CandidateInvestment(StrictModel):
 
 
 class OperatingProfile(StrictModel):
-    grid_available_kw: list[float] = Field(default_factory=lambda: [0], min_length=1, max_length=672)
+    grid_available_kw: list[float] = Field(default_factory=lambda: [0], min_length=1, max_length=8760)
     load_scale: float = Field(1, gt=0, le=100)
     source_curve_kw: dict[str, list[float]] = Field(default_factory=dict)
     load_curve_kw: dict[str, list[float]] = Field(default_factory=dict)
@@ -73,7 +73,7 @@ class OperatingProfile(StrictModel):
 
 class OperatingOverride(StrictModel):
     """None means inherit, including after frozen JSON roundtrips across processes."""
-    grid_available_kw: list[float] | None = Field(None, min_length=1, max_length=672)
+    grid_available_kw: list[float] | None = Field(None, min_length=1, max_length=8760)
     load_scale: float | None = Field(None, gt=0, le=100)
     source_curve_kw: dict[str, list[float]] | None = None
     load_curve_kw: dict[str, list[float]] | None = None
@@ -101,6 +101,7 @@ class ConstructionStage(StrictModel):
 
 class InvestmentInput(StrictModel):
     base: DispatchInput
+    non_economic: bool = False
     name: str = Field('多阶段源储机会约束配置', min_length=1, max_length=100)
     candidates: list[CandidateInvestment] = Field(min_length=1, max_length=40)
     stages: list[ConstructionStage] = Field(min_length=1, max_length=8)
@@ -165,6 +166,9 @@ def prepared_inventory(req, inventory):
         raise ValueError('投资候选须为台账中尚未建设的电源/储能，每个ID最多投运一次')
     for c in req.candidates:
         asset = resources[c.asset_id]
+        if req.non_economic:
+            if c.sizing_mode=='continuous' and ((getattr(asset,'rated_kw',getattr(asset,'power_kw',0)))<=0 or hasattr(asset,'energy_kwh') and asset.energy_kwh<=0):raise ValueError('连续配置须有正的真实台账参考容量上限')
+            continue
         if c.sizing_mode != 'continuous':
             if any(v is not None for v in (c.power_capex_yuan, c.energy_capex_yuan, c.power_maintenance_yuan, c.energy_maintenance_yuan)):
                 raise ValueError('固定设备块只填写整台投资/维护费，不能同时填写连续容量分项成本')
@@ -259,6 +263,7 @@ def scenario_model(req, inv, stage, scenario):
 
 
 def economic_terms(req, inv, built):
+    if req.non_economic:return {}
     terms = dict(built.economics)
     for a in built.loads:
         cost = req.shortage_yuan_per_kwh.get(a.load_class, inv.economics.shortage_yuan_per_kwh)
@@ -313,7 +318,7 @@ def investment_plan(req: InvestmentInput, inventory: Inventory, network: Network
     def df(year):
         return (1+req.discount_rate)**(-(year-base_year))
     def add_objective(index, cost):
-        objective[index] = objective.get(index, 0)+cost
+        if not req.non_economic:objective[index] = objective.get(index, 0)+cost
     m, objective, builds, build_sizes, capital, maintenance = SparseModel(), {}, {}, {}, {}, {}
     by_id = {c.asset_id: c for c in req.candidates}
     resources = {a.id: a for a in inv.sources+inv.storage}
@@ -350,17 +355,26 @@ def investment_plan(req: InvestmentInput, inventory: Inventory, network: Network
             for index, cost in om.items():
                 add_objective(index, cost*sum(df(y+1) for y in range(year, min(end_year, year+c.lifetime_years))))
         m.add({i: 1 for (asset, year), i in builds.items() if asset == c.asset_id}, upper=1)
+        if req.non_economic:
+            for (asset,year),index in builds.items():
+                if asset!=c.asset_id:continue
+                objective[index]=objective.get(index,0)+1.0
+                if c.sizing_mode=='continuous':
+                    for dim in set(build_sizes[asset,year]):
+                        if dim!=index:objective[dim]=objective.get(dim,0)+1.0
     for stage in req.stages:
-        if stage.budget_yuan is not None:
+        if not req.non_economic and stage.budget_yuan is not None:
             m.add({i: cost for (a, year), terms in capital.items() if year == stage.year for i, cost in terms.items()}, upper=stage.budget_yuan)
     budget = req.total_investment_budget_yuan
     if budget is None:
         budget = inv.economics.investment_limit_yuan
+    if req.non_economic:budget=None
     if budget is not None:
         m.add({i: cost for terms in capital.values() for i, cost in terms.items()}, upper=budget)
     constant = inv.economics.annual_maintenance_yuan*sum(df(y+1) for y in range(base_year, end_year))
     constant += sum(cost*sum(df(y+1) for y in range(base_year, min(end_year, req.existing_retirement_year.get(asset_id, end_year))))
                     for asset_id, cost in req.existing_annual_maintenance_yuan.items())
+    if req.non_economic:constant=0
     blocks, risk_groups, active_periods, sizing_periods = [], {}, {}, {}
     for pi, period in enumerate(periods):
         stage, year = period['stage'], period['year']
@@ -502,14 +516,16 @@ def investment_plan(req: InvestmentInput, inventory: Inventory, network: Network
         if solver['dual_bound_yuan'] > objective_value+max(1e-4, abs(objective_value)*1e-8):
             raise ValueError('求解下界超过已校核投资可行解')
         solver['verified_relative_gap'] = max(0, objective_value-solver['dual_bound_yuan'])/max(1e-9, abs(objective_value))
-    if abs(sum(c['discounted_total_yuan'] for c in cashflows)-objective_value) > max(1e-4, abs(objective_value)*1e-8):
+    if not req.non_economic and abs(sum(c['discounted_total_yuan'] for c in cashflows)-objective_value) > max(1e-4, abs(objective_value)*1e-8):
         raise ValueError('现金流与MILP目标不一致')
     # Rounded investment budgets are checked again without relying on solver row scaling.
     for stage in req.stages:
-        if stage.budget_yuan is not None and sum(r['capex_yuan'] for r in selected if r['commission_year']==stage.year) > stage.budget_yuan+1e-5:
+        if not req.non_economic and stage.budget_yuan is not None and sum(r['capex_yuan'] for r in selected if r['commission_year']==stage.year) > stage.budget_yuan+1e-5:
             raise ValueError('舍入后的建设投资超过阶段预算')
     if budget is not None and sum(r['capex_yuan'] for r in selected) > budget+1e-5:
         raise ValueError('舍入后的建设投资超过总预算')
+    if req.non_economic:
+        solver['resource_scale_dual_bound']=solver.pop('dual_bound_yuan',None)
     validation = validate_portfolio(req, inv, network, periods, selected, remaining, progress, cancelled, solver_runner)
     unknown = any(v['unknown_probability'] > 1e-9 for v in validation)
     validation_joint = None
@@ -530,7 +546,7 @@ def investment_plan(req: InvestmentInput, inventory: Inventory, network: Network
     if progress:
         progress({'phase': final_state, 'fraction': 1, 'selected_assets': len(selected)})
     return {'method': METHOD, 'status': final_state, 'solver': solver, 'certificate': certificate,
-            'objective_yuan': float(objective_value), 'selected_assets': selected, 'cashflows': cashflows,
+            'objective_yuan': None if req.non_economic else float(objective_value), 'resource_scale_objective':float(objective_value) if req.non_economic else None, 'non_economic':req.non_economic, 'selected_assets': [{k:v for k,v in a.items() if k not in ('capex_yuan','annual_maintenance_yuan')} for a in selected] if req.non_economic else selected, 'cashflows': [] if req.non_economic else cashflows,
             'training': training, 'compliance': compliance, 'all_periods_actual_probability': all_period_probability,
             'validation': validation, 'validation_all_periods': validation_joint, 'scenario_results': traces,
             'recommendation_status': 'not_recommended_validation_failed' if validation_check == 'failed' else 'pending_validation' if validation_check == 'not_checked' else 'static_validated_dynamic_pending',
@@ -540,7 +556,7 @@ def investment_plan(req: InvestmentInput, inventory: Inventory, network: Network
                        {'name': '交流网损/动态稳定/黑启动/一二次联合规划', 'status': 'not_checked'}],
             'runtime_seconds': time.monotonic()-started, 'environment': {'scipy': scipy.__version__, 'numpy': np.__version__},
             'target_policy': req.target_policy,
-            'scope': ['目标判据可选每步达标或按台账最大连续中断预算；默认每步，预算模式仍在一个成功指标内同时约束所有保护负荷/时段。主动削减不豁免最低供电目标，累计中断另报。',
+            'scope': (['本轮采用非经济性最小必要资源规模目标：投运设备数与独立功率/能量归一化容量比例之和；保供约束先由可行域满足，候选台账上限严格生效；不输出成本结论。'] if req.non_economic else [])+['目标判据可选每步达标或按台账最大连续中断预算；默认每步，预算模式仍在一个成功指标内同时约束所有保护负荷/时段。主动削减不豁免最低供电目标，累计中断另报。',
                       '候选可按固定设备块或有界连续设计混合配置；台账额定值为参考上限，比例在0—1内，正的最小比例至少万分之一。每ID最多建设一次，分期扩容/替换使用不同ID。',
                       '连续电源按功率比缩放曲线、最小出力、无功/视在功率及爬坡；可运行小时数不缩放。燃料默认使用安装后的台账固定库存，也可显式选择随功率比缩放。属同一参考技术的线性设计假设，需厂家确认。',
                       '连续储能功率/能量独立决策，投资与维护分项由用户提供，SOC/构网储备按实际能量计，功率/无功上限按实际功率计；可设最短/最长额定储能时长。效率、温度系数和启动参数保持参考技术值。',

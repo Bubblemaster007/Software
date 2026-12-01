@@ -1,3 +1,4 @@
+from typing import Annotated
 """Durable, frozen-input study queue. Fixed workers; cooperative cancellation only."""
 from contextlib import closing
 from pathlib import Path
@@ -14,7 +15,7 @@ import traceback
 import uuid
 import html
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
 from fastapi.responses import StreamingResponse
 from pydantic import Field, ValidationError
@@ -35,9 +36,13 @@ router = APIRouter(prefix='/api/study-jobs', tags=['统一研究任务'])
 TERMINAL = {'succeeded', 'incomplete', 'failed', 'cancelled', 'interrupted'}
 
 
+from backend.scenario_specialties import SpecialtyReference,AnnualDesignReference
+
 class Submission(StrictModel):
-    module: str = Field(pattern='^(device_dispatch|disaster_scan|restoration|investment|investment_experiments|annual_dispatch)$')
+    module: str = Field(pattern='^(device_dispatch|disaster_scan|restoration|investment|investment_experiments|annual_dispatch|annual_balance|annual_strategy)$')
     parameters: dict
+    extreme_reference: SpecialtyReference | None = None
+    annual_design_reference: AnnualDesignReference | None = None
 
 
 def connection():
@@ -45,6 +50,12 @@ def connection():
     c = sqlite3.connect(ROOT/'data/platform.db', timeout=30)
     c.execute('CREATE TABLE IF NOT EXISTS study_jobs(id TEXT PRIMARY KEY, project_id TEXT, created REAL, status TEXT, meta TEXT, input TEXT, result TEXT)')
     c.execute('CREATE TABLE IF NOT EXISTS study_case_results(job_id TEXT, case_id TEXT, payload TEXT, PRIMARY KEY(job_id,case_id))')
+    c.execute('CREATE TABLE IF NOT EXISTS study_meta_migrations(version INTEGER PRIMARY KEY)')
+    if not c.execute('SELECT 1 FROM study_meta_migrations WHERE version=1').fetchone():
+        # Enrich old metadata from its frozen input without altering the input or result.
+        c.execute("UPDATE study_jobs SET meta=json_set(meta,'$.set_id',json_extract(input,'$.parameters.set_id'),'$.sample_id',json_extract(input,'$.parameters.sample_id')) WHERE json_valid(meta) AND json_valid(input) AND json_extract(meta,'$.module')='annual_balance' AND json_extract(meta,'$.set_id') IS NULL AND json_extract(input,'$.parameters.set_id') IS NOT NULL")
+        c.execute('INSERT OR IGNORE INTO study_meta_migrations VALUES(1)')
+        c.commit()
     return c
 
 
@@ -54,6 +65,14 @@ def encode(value):
 
 def record(row, include_input=False, include_result=False):
     result = {'id': row[0], 'project_id': row[1], 'created': row[2], 'status': row[3], **json.loads(row[4])}
+    if result.get('module') in ('annual_balance','annual_strategy') and result.get('set_id'):
+        from backend.annual_scenarios import read
+        from backend.annual_results import result_name
+        try:
+            collection=read('sets',result['set_id'])
+            ids=[6] if result.get('module')=='annual_strategy' and result.get('strategy_source',{}).get('applied_adjustments',{}).get('additional_emergency_kw',0)>0 else []
+            result['name']=result_name(collection['name'],ids)
+        except HTTPException:pass
     if include_input:
         result['input'] = json.loads(row[5])
     if include_result:
@@ -62,8 +81,9 @@ def record(row, include_input=False, include_result=False):
 
 
 def get(job_id, include_input=False, include_result=False):
+    columns = 'id,project_id,created,status,meta,' + ('input' if include_input else 'NULL') + ',' + ('result' if include_result else 'NULL')
     with closing(connection()) as c:
-        row = c.execute('SELECT * FROM study_jobs WHERE id=?', (job_id,)).fetchone()
+        row = c.execute('SELECT '+columns+' FROM study_jobs WHERE id=?', (job_id,)).fetchone()
     if not row:
         raise HTTPException(404, '研究任务不存在')
     return record(row, include_input, include_result)
@@ -73,7 +93,7 @@ def update(job_id, allowed, status=None, result=None, **fields):
     """Compare-and-set status and meta; terminal records are never overwritten."""
     with closing(connection()) as c, c:
         c.execute('BEGIN IMMEDIATE')
-        row = c.execute('SELECT * FROM study_jobs WHERE id=?', (job_id,)).fetchone()
+        row = c.execute('SELECT id,project_id,created,status,meta FROM study_jobs WHERE id=?', (job_id,)).fetchone()
         if not row or row[3] in TERMINAL or row[3] not in allowed:
             return False
         meta = json.loads(row[4])
@@ -85,7 +105,7 @@ def update(job_id, allowed, status=None, result=None, **fields):
 
 def audit():
     with closing(connection()) as c:
-        rows = c.execute("SELECT * FROM study_jobs WHERE status IN ('queued','running','cancel_requested')").fetchall()
+        rows = c.execute("SELECT id,project_id,created,status,meta FROM study_jobs WHERE status IN ('queued','running','cancel_requested')").fetchall()
     for row in rows:
         job = record(row)
         if job.get('pid') and job.get('process_identity'):
@@ -105,7 +125,7 @@ def schedule():
         c.execute('BEGIN IMMEDIATE')
         active = c.execute("SELECT status,meta FROM study_jobs WHERE status IN ('queued','running','cancel_requested')").fetchall()
         count = sum(status != 'queued' or bool(json.loads(meta).get('launch_token')) for status, meta in active)
-        rows = c.execute("SELECT * FROM study_jobs WHERE status='queued' ORDER BY created,rowid").fetchall()
+        rows = c.execute("SELECT id,project_id,created,status,meta FROM study_jobs WHERE status='queued' ORDER BY created,rowid").fetchall()
         for row in rows:
             meta = json.loads(row[4])
             if count >= 2:
@@ -135,7 +155,21 @@ def schedule():
 
 
 def freeze(submission):
+    if submission.module == 'annual_strategy':
+        from backend.annual_strategy import AnnualStrategyInput,freeze_strategy
+        return freeze_strategy(AnnualStrategyInput.model_validate(submission.parameters))
+    if submission.module == 'annual_balance':
+        from backend.annual_balance import AnnualBalanceInput,freeze_inputs
+        params=AnnualBalanceInput.model_validate(submission.parameters)
+        project=project_record(params.project_id)
+        if project['revision']!=params.project_revision:raise HTTPException(409,'工程版本变化，请保存并刷新')
+        frozen=freeze_inputs(params,project)
+        params.name=frozen['collection']['name']
+        from backend.app import RUNTIME_ID
+        return {'module':'annual_balance','parameters':params.model_dump(mode='json'),'project':project,'engineering':inventory_snapshot(params.project_id),'network':frozen['samples'][0]['network'],'annual_inputs':frozen,'runtime':RUNTIME_ID}
     schemas = {'device_dispatch': DispatchInput, 'disaster_scan': DisasterInput, 'restoration': RestorationInput, 'investment': InvestmentInput, 'investment_experiments': InvestmentExperimentInput, 'annual_dispatch': AnnualDispatchInput}
+    if submission.annual_design_reference is not None and submission.module!='investment':raise ValueError('年度配置引用仅用于源储配置')
+    if submission.extreme_reference is not None and submission.module not in ('disaster_scan','restoration'):raise ValueError('专项模板仅用于承灾或黑启动')
     params = schemas[submission.module].model_validate(submission.parameters)
     base = params if submission.module == 'device_dispatch' else params.base
     project = project_record(base.project_id)
@@ -145,6 +179,16 @@ def freeze(submission):
     inventory = Inventory.model_validate(engineering['inventory'])
     validate_nodes(inventory, project)
     network = Network.model_validate(project['state']['network']) if project['state'].get('network') else Network.model_validate({'name': 'IEEE33示例', 'base_voltage_kv': 12.66, **case33()})
+    specialty=None
+    if submission.annual_design_reference is not None:
+        from backend.scenario_specialties import adapt_annual_design
+        adjusted,specialty=adapt_annual_design(submission.annual_design_reference,submission,project,engineering,network)
+        params=InvestmentInput.model_validate(adjusted)
+    if submission.extreme_reference is not None:
+        from backend.scenario_specialties import adapt
+        adjusted,engineering,specialty=adapt(submission.extreme_reference,submission,project,engineering,network)
+        params=schemas[submission.module].model_validate(adjusted)
+        inventory=Inventory.model_validate(engineering['inventory'])
     if submission.module == 'disaster_scan':
         validate_targets(params, inventory, network)
     elif submission.module == 'restoration':
@@ -157,15 +201,20 @@ def freeze(submission):
         validate_annual(params, inventory, network)
     from backend.app import RUNTIME_ID
     return {'module': submission.module, 'parameters': params.model_dump(mode='json'), 'project': project,
-            'engineering': engineering, 'network': network.model_dump(mode='json'), 'runtime': RUNTIME_ID}
+            'engineering': engineering, 'network': network.model_dump(mode='json'), 'specialty_scenario':specialty, 'runtime': RUNTIME_ID}
 
 
 def enqueue(snapshot, retry_from=None):
     job_id, now = uuid.uuid4().hex, time.time()
     params = snapshot['parameters']
-    base = params if snapshot['module'] == 'device_dispatch' else params['base']
+    base = params if snapshot['module'] in ('device_dispatch','annual_balance','annual_strategy') else params['base']
     meta = {'module': snapshot['module'], 'name': params['name'], 'input_sha256': canonical_sha(snapshot),
             'runtime': snapshot['runtime'], 'progress': {'phase': 'queued', 'fraction': 0}, 'retry_from': retry_from}
+    if snapshot['module'] in ('annual_balance','annual_strategy'):meta['set_id']=params['set_id']
+    if snapshot['module']=='annual_balance':meta['sample_id']=params.get('sample_id')
+    if snapshot['module']=='annual_strategy':meta['strategy_source']=snapshot['strategy_source']
+    if snapshot['module']=='investment' and (snapshot.get('specialty_scenario') or {}).get('annual_set'):
+        meta['set_id']=snapshot['specialty_scenario']['annual_set']['id']
     with closing(connection()) as c, c:
         c.execute('INSERT INTO study_jobs VALUES(?,?,?,?,?,?,NULL)', (job_id, base['project_id'], now, 'queued', encode(meta), encode(snapshot)))
     schedule()
@@ -184,11 +233,11 @@ def submit(req: Submission):
 
 
 @router.get('')
-def history(project_id: str):
+def history(project_id: str, offset: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1, le=100)] = 100):
     project_record(project_id)
     schedule()
     with closing(connection()) as c:
-        rows = c.execute('SELECT * FROM study_jobs WHERE project_id=? ORDER BY created DESC,rowid DESC LIMIT 100', (project_id,)).fetchall()
+        rows = c.execute('SELECT id,project_id,created,status,meta FROM study_jobs WHERE project_id=? ORDER BY created DESC,rowid DESC LIMIT ? OFFSET ?', (project_id,limit,offset)).fetchall()
     return [record(r) for r in rows]
 
 
@@ -234,7 +283,7 @@ def export_csv(job_id: str, dataset: str = 'default'):
         return annual_csv(job)
     if not job['result']:
         raise HTTPException(409, '任务尚无可导出结果')
-    datasets = {'disaster_scan': 'samples', 'restoration': 'actions', 'investment': 'selected_assets', 'investment_experiments': 'cases'}
+    datasets = {'annual_strategy':'samples','annual_balance':'samples','disaster_scan': 'samples', 'restoration': 'actions', 'investment': 'selected_assets', 'investment_experiments': 'cases'}
     rows = job['result'].get(datasets.get(job['module'], 'rows'), [])
     if dataset != 'default':
         if job['module'] != 'investment' or dataset not in ('cashflows', 'compliance', 'training'):
@@ -279,7 +328,7 @@ def investment_report(job_id: str):
     text += '<style>body{font:15px/1.7 sans-serif;max-width:1150px;margin:40px auto;padding:0 24px;color:#183c40}table{border-collapse:collapse;width:100%;margin:18px 0}th,td{border:1px solid #c5d6d8;padding:8px;text-align:left}th{background:#edf5f5}pre{white-space:pre-wrap;overflow-wrap:anywhere}.notice{padding:16px;background:#f6eee1}@media print{body{margin:0}tr{break-inside:avoid}}</style>'
     text += '<h1>'+esc(job['name'])+'</h1><p>任务：'+esc(job_id)+'；北京时间：'+esc(created)+'</p>'
     text += '<p>结果状态：'+esc(result['status'])+'；折现目标成本：'+esc(result.get('objective_yuan'))+' 元；建议状态：'+esc(result.get('recommendation_status'))+'</p>'
-    text += '<p class="notice">本报告为给定候选、样本与静态近似下的工程研究结果。课题3动态方程、训练权重及验证数据按用户要求暂留空；动态稳定、实际黑启动及一二次联合配置未校核，不能作为安全执行许可。</p>'
+    text += '<p class="notice">本报告为给定候选、样本与静态近似下的工程研究结果。动态方程、训练权重及验证数据按用户要求暂留空；动态稳定、实际黑启动及一二次联合配置未校核，不能作为安全执行许可。</p>'
     if result.get('recommendation_status') == 'not_recommended_validation_failed':
         text += '<p class="notice">样本外验证失败：本方案不能作为已验证可靠方案，不以训练集达标替代验证。</p>'
     if result['status'] == 'infeasible':
@@ -350,6 +399,16 @@ def experiment_report(job):
     text += '</ul><h2>方法范围</h2><ul>'+''.join('<li>'+esc(s)+'</li>' for s in result['scope'])+'</ul>'
     text += '<details><summary>冻结研究参数</summary><pre>'+esc(encode(job['input']['parameters']))+'</pre></details></html>'
     return Response(text, media_type='text/html; charset=utf-8', headers={'Content-Disposition': f'attachment; filename=investment-experiments-{job["id"]}.html'})
+
+
+@router.get('/{job_id}/annual-samples')
+def annual_samples(job_id: str):
+    job = get(job_id)
+    if job['module'] not in ('annual_balance','annual_strategy'):
+        raise HTTPException(409, '该任务不是年度联合样本平衡')
+    with closing(connection()) as c:
+        rows = c.execute('SELECT case_id,payload FROM study_case_results WHERE job_id=?', (job_id,)).fetchall()
+    return [json.loads(payload) for case_id, payload in sorted(rows, key=lambda r: int(r[0].rsplit('-', 1)[1]))]
 
 
 @router.get('/{job_id}/annual-windows')
@@ -434,13 +493,31 @@ def execute(job_id, token):
         if RUNTIME_ID['build_id'] != snapshot['runtime']['build_id']:
             raise ValueError('排队后代码构建已变化，请通过启动脚本打开当前软件并重试')
         inventory = Inventory.model_validate(snapshot['engineering']['inventory'])
-        network = Network.model_validate(snapshot['network'])
+        network = Network.model_validate(snapshot['network']) if snapshot['network'] else None
         def cancelled():
             return get(job_id)['status'] != 'running'
         def progress(value):
             if not update(job_id, {'running'}, progress=value):
                 raise StudyCancelled('取消或任务状态变化')
-        if job['module'] == 'device_dispatch':
+        if job['module'] in ('annual_balance','annual_strategy'):
+            from backend.annual_balance import AnnualBalanceInput,run_collection
+            def sample_sink(case_id,value,run):
+                # Commit the run and its job reference together, serialized with cancellation.
+                payload, run_payload = encode(value), encode(run)
+                with closing(connection()) as c,c:
+                    c.execute('BEGIN IMMEDIATE')
+                    state = c.execute('SELECT status FROM study_jobs WHERE id=?', (job_id,)).fetchone()
+                    if not state or state[0] != 'running':
+                        raise StudyCancelled('年度样本提交前已取消')
+                    c.execute('CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, created TEXT, payload TEXT)')
+                    c.execute('INSERT INTO runs VALUES(?,?,?)', (run['id'],run['created'],run_payload))
+                    c.execute('INSERT INTO study_case_results VALUES(?,?,?)',(job_id,case_id,payload))
+            if job['module']=='annual_strategy':
+                from backend.annual_strategy import run_strategy
+                result=run_strategy(snapshot,progress,cancelled,sample_sink)
+            else:
+                result=run_collection(AnnualBalanceInput.model_validate(snapshot['parameters']),snapshot['annual_inputs'],snapshot['project'],progress,cancelled,sample_sink)
+        elif job['module'] == 'device_dispatch':
             result = dispatch(DispatchInput.model_validate(snapshot['parameters']), inventory, network, progress, cancelled)
         elif job['module'] == 'disaster_scan':
             result = scan(DisasterInput.model_validate(snapshot['parameters']), inventory, network, progress, cancelled)
@@ -485,7 +562,7 @@ def execute(job_id, token):
         if not update(job_id, {'running'}, status='incomplete', error=str(e), finished=time.time()):
             update(job_id, {'cancel_requested'}, status='cancelled', finished=time.time(), error='取消期间达到计算时限')
     except StudyCancelled:
-        update(job_id, {'running', 'cancel_requested'}, status='cancelled', finished=time.time(), error='已取消，未保存成功结果')
+        update(job_id, {'running', 'cancel_requested'}, status='cancelled', finished=time.time(), error='已取消，未提交完整任务结果；此前已归档的年度/算例仍保留')
     except Exception as e:
         traceback.print_exc()
         if not update(job_id, {'running'}, status='failed', error=str(e), finished=time.time()):

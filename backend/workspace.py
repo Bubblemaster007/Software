@@ -205,11 +205,11 @@ def embed_sequence(req:EmbedInput):
   sequence=embed_extreme_condition(background,coupled_event if coupled_event is not None else event,str(background.timestamp.iloc[req.start_hour]),smooth=req.smooth,ramp_hours=req.ramp_hours)
   # Keep only source/load in CSV. Explicit sampled capacity columns travel in
   # a separate scenario; helper-generated zero defaults must not leak to dispatch.
-  result={'id':uuid.uuid4().hex,'project_id':req.project_id,'project_revision':project['revision'],'created':datetime.now().isoformat(timespec='seconds'),'parameters':req.model_dump(exclude={'background_csv','event_csv'}),'input_background_csv':req.background_csv,'input_event_csv':req.event_csv,'csv':sequence[['timestamp','load_kw','wind_kw','pv_kw']].to_csv(index=False),'rows':json.loads(sequence[['timestamp','load_kw','wind_kw','pv_kw','is_extreme_condition']].to_json(orient='records',date_format='iso')),'event_start':str(background.timestamp.iloc[req.start_hour]),'event_end':str(background.timestamp.iloc[req.start_hour+len(event)-1]),'scope':'课题2极端工况嵌入函数，仅使用源荷列与事件标记；按背景时间轴重定位事件。未嵌入设备故障和可达性，不自动赋予事件概率。边界平滑开启时修改相邻时段源荷。'}
+  result={'id':uuid.uuid4().hex,'project_id':req.project_id,'project_revision':project['revision'],'created':datetime.now().isoformat(timespec='seconds'),'parameters':req.model_dump(exclude={'background_csv','event_csv'}),'input_background_csv':req.background_csv,'input_event_csv':req.event_csv,'csv':sequence[['timestamp','load_kw','wind_kw','pv_kw']].to_csv(index=False),'rows':json.loads(sequence[['timestamp','load_kw','wind_kw','pv_kw','is_extreme_condition']].to_json(orient='records',date_format='iso')),'event_start':str(background.timestamp.iloc[req.start_hour]),'event_end':str(background.timestamp.iloc[req.start_hour+len(event)-1]),'scope':'极端工况嵌入函数，仅使用源荷列与事件标记；按背景时间轴重定位事件。未嵌入设备故障和可达性，不自动赋予事件概率。边界平滑开启时修改相邻时段源荷。'}
   if embedded_scenario:
    result['embedded_scenario_id']=embedded_scenario['id']
    result['coupled_event_rows']=serialize(coupled_event)
-   result['scope']='调用课题2源荷故障耦合与事件嵌入函数，保存独立的完整背景容量场景。事件源荷与故障容量同步重定位；容量不平滑。事件外按生成时资源额定容量恢复；负荷可达性假定为1，未生成联合概率。'
+   result['scope']='调用源荷故障耦合与事件嵌入函数，保存独立的完整背景容量场景。事件源荷与故障容量同步重定位；容量不平滑。事件外按生成时资源额定容量恢复；负荷可达性假定为1，未生成联合概率。'
   with closing(production_db()) as c,c:
    if embedded_scenario:c.execute('INSERT INTO scenarios VALUES(?,?,?,?)',(embedded_scenario['id'],req.project_id,json.dumps(embedded_scenario,ensure_ascii=False,allow_nan=False),embedded_scenario['created']))
    c.execute('INSERT INTO production_sequences VALUES(?,?,?,?)',(result['id'],req.project_id,result['created'],json.dumps(result,ensure_ascii=False,allow_nan=False)))
@@ -265,7 +265,7 @@ def sequential_scenario(req:SequentialInput):
    outage[start:start+int(event['repair_hours'])]=True
   states['state']=np.where(outage,'failed','normal')
   serialize=lambda frame:json.loads(frame.to_json(orient='records',date_format='iso',force_ascii=False))
-  result={**req.model_dump(exclude={'csv'}),'id':uuid.uuid4().hex,'created':datetime.now().isoformat(timespec='seconds'),'states':serialize(states),'capacity':serialize(capacity),'failures':serialize(failures),'scope':'课题2连续故障修复模型；输入为每小时失效率λ，转移概率1-exp(-λ)，修复期间保持故障。参数为用户假设，非风速脆弱性概率'}
+  result={**req.model_dump(exclude={'csv'}),'id':uuid.uuid4().hex,'created':datetime.now().isoformat(timespec='seconds'),'states':serialize(states),'capacity':serialize(capacity),'failures':serialize(failures),'scope':'连续故障修复模型；输入为每小时失效率λ，转移概率1-exp(-λ)，修复期间保持故障。参数为用户假设，非风速脆弱性概率'}
   with closing(connection()) as c,c:c.execute('INSERT INTO scenarios VALUES(?,?,?,?)',(result['id'],req.project_id,json.dumps(result,ensure_ascii=False,allow_nan=False),result['created']))
   return result
  except (ValueError,TypeError,KeyError) as e:raise HTTPException(422,str(e))

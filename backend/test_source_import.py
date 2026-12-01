@@ -19,6 +19,15 @@ class SourceImportTests(unittest.TestCase):
  def test_leap_year_not_silently_truncated(self):
   import pandas as pd
   text='time,load,wind_power,solar_power\n'+'\n'.join(str(t)+',1,2,3' for t in pd.date_range('2024-01-01',periods=8784,freq='h'))
-  with self.assertRaisesRegex(ValueError,'8784'):normalize(text)
+  result=normalize(text)
+  self.assertEqual(result['rows'],8784)
+  self.assertEqual(result['source_import']['hours'],8784)
+ def test_quarter_hour_is_preserved_as_quarter_hour(self):
+  import pandas as pd
+  text='time,load,wind_power,solar_power\n'+'\n'.join(str(t)+',1,2,3' for t in pd.date_range('2024-01-01',periods=144,freq='15min'))
+  result=normalize(text)
+  self.assertEqual(result['rows'],144)
+  self.assertEqual(result['source_import']['hours'],36)
+  self.assertEqual(result['source_import']['time_step_minutes'],15)
 
 if __name__=='__main__':unittest.main()

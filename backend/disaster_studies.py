@@ -57,7 +57,8 @@ class DisasterInput(StrictModel):
     event_start_step: int = Field(0, ge=0, le=671)
     samples: int = Field(20, ge=1, le=1000)
     seed: int = Field(2026, ge=0, le=2**32-1)
-    fragilities: list[Fragility] = Field(min_length=1, max_length=100)
+    fragilities: list[Fragility] = Field(default_factory=list, max_length=100)
+    source_load_stress: bool = False
     criterion: Literal['load_targets', 'energy_budget'] = 'load_targets'
     maximum_unsupplied_kwh: float = Field(0, ge=0, le=1000000000)
     required_success_probability: float = Field(.95, gt=0, le=1)
@@ -70,6 +71,10 @@ class DisasterInput(StrictModel):
 
     @model_validator(mode='after')
     def limits(self):
+        if not self.source_load_stress and not self.fragilities:
+            raise ValueError('概率承灾扫描需要已声明的设备脆弱性')
+        if self.source_load_stress and (self.fragilities or self.samples != 1 or self.judgement != 'empirical'):
+            raise ValueError('源荷压力扫描采用单个确定性序列，不混用设备概率模型')
         if self.base.enforce_load_targets:
             raise ValueError('承灾扫描须保留缺供轨迹，不能启用基础调度硬保供；请使用扫描的负荷目标判据')
         if len(set(self.intensities)) != len(self.intensities) or any(not 0 <= x <= 1000000 for x in self.intensities):
@@ -249,7 +254,16 @@ def scan(req: DisasterInput, inventory: Inventory, network: Network, progress=No
                       'fraction': done/total, 'intensity': intensity, 'duration_hours': duration,
                       'sample': sample, 'target': remove})
         try:
-            result = dispatch(params, inventory, network, cancelled=cancelled)
+            actual = inventory
+            if req.source_load_stress:
+                # The multiplier is a load stress axis, never a calibrated disaster intensity.
+                value = inventory.model_dump(mode='json')
+                for load in value['loads']:
+                    load['curve_kw'] = [x*intensity for x in load['curve_kw']]
+                    load['peak_kw'] *= max(1, intensity)
+                    load['reactive_kvar'] *= max(1, intensity)
+                actual = Inventory.model_validate(value)
+            result = dispatch(params, actual, network, cancelled=cancelled)
         except DispatchIncomplete as e:
             check()
             done += 1
@@ -316,16 +330,19 @@ def scan(req: DisasterInput, inventory: Inventory, network: Network, progress=No
     state = 'incomplete_time_limit' if expired else 'incomplete_evaluation' if incomplete else 'complete'
     if progress:
         progress({'phase': state, 'completed': done, 'total': total, 'fraction': done/total})
-    return {'method': METHOD, 'status': state,
+    return {'method': 'scene.source-load-stress.v1' if req.source_load_stress else METHOD, 'status': state,
             'cases': case_rows, 'boundaries': boundaries(case_rows), 'samples': ledger,
             'weakness': ranking, 'paired_comparisons': comparisons, 'worst_trace': worst,
             'completed_solves': done, 'requested_solves': total, 'runtime_seconds': time.monotonic()-started,
             'environment': {'numpy': np.__version__, 'random_generator': 'PCG64/SeedSequence/keyed-sha256.v1'},
-            'scope': ['指定脆弱性、确定性全时域调度与成功判据下的条件抽样结果，非真实系统全局承灾极限。',
+            'scope': (['按选定场景自动生成36小时源荷，并采用场景声明的线路故障及已保存设备初态。',
+                      '强度轴为负荷压力倍数；风光、故障及资源保持该场景设置，不代表物理灾害强度或已校准失效概率。',
+                      '按1、1.1、1.25、1.5、2倍离散负荷压力检查36小时保供目标；只报告已测范围，不外推连续极限。',
+                      '台账目标超过36小时仅检查本窗口，不表示48/72小时完整目标完成；动态稳定仍待校核。'] if req.source_load_stress else ['指定脆弱性、确定性全时域调度与成功判据下的条件抽样结果，非真实系统全局承灾极限。',
                       '参考事件失效概率按恒定风险率转换逐步概率；重现期不直接作为设备失效概率。',
                       '共因组共享均匀冲击；组间独立。这是显式研究相关结构，尚未自动地区校准。',
                       '故障在步首发生；修复向上对齐网格，事件结束不立即清除未修复故障，修复后可再次失效。',
                       '扰动与基准可用率取最小值，外部供电按比例降额；储能故障只限制功率，未模拟能量损毁。',
                       '薄弱性试验仅移除目标脆弱性机制，保留原有故障/检修及其他随机冲击，负值不截断。',
                       '未知与未完成样本不剔除：保守视为失败、乐观视为成功，分别给出区间。Wilson为逐点区间，非整张边界同时置信保证。',
-                      '交流网损、动态稳定、涌流及通信仍未校核；达标仅指选定的保供判据。']}
+                      '交流网损、动态稳定、涌流及通信仍未校核；达标仅指选定的保供判据。'])}
